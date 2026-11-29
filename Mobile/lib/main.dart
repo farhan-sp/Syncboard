@@ -2,8 +2,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'core/connection/connection_provider.dart';
 import 'core/db/models.dart';
 import 'core/db/settings_provider.dart';
+import 'core/service/floating_overlay_service.dart';
 import 'core/share/share_receiver_service.dart';
 import 'core/transfers/file_transfer_manager.dart';
 import 'core/transfers/transfers_provider.dart';
@@ -25,14 +27,21 @@ class SyncBoardApp extends ConsumerStatefulWidget {
   ConsumerState<SyncBoardApp> createState() => _SyncBoardAppState();
 }
 
-class _SyncBoardAppState extends ConsumerState<SyncBoardApp> {
+class _SyncBoardAppState extends ConsumerState<SyncBoardApp> with WidgetsBindingObserver {
   StreamSubscription<SharedContent>? _shareSub;
   StreamSubscription<IncomingFileOfferEvent>? _offerSub;
+  final IncomingFileOfferCoordinator _incomingOfferCoordinator = IncomingFileOfferCoordinator();
+
+  final List<ProviderSubscription<dynamic>> _overlaySubscriptions = [];
+  bool _isAppForeground = true;
+  Timer? _syncDebounce;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     ShareReceiverService.init();
+
     _shareSub = ShareReceiverService.sharedContentStream.listen((sharedContent) {
       final navContext = rootNavigatorKey.currentContext;
       if (navContext != null && navContext.mounted) {
@@ -43,59 +52,171 @@ class _SyncBoardAppState extends ConsumerState<SyncBoardApp> {
       }
     });
 
+    _initFloatingOverlayBridge();
+    _offerSub = ref.read(fileTransferManagerProvider).incomingOfferStream.listen(_handleIncomingFileOffer);
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final fileManager = ref.read(fileTransferManagerProvider);
-      _offerSub = fileManager.incomingOfferStream.listen(_handleIncomingFileOffer);
+      _syncOverlayStateNow();
     });
   }
 
-  void _handleIncomingFileOffer(IncomingFileOfferEvent event) {
-    final settings = ref.read(settingsProvider);
-
-    if (!settings.requireFileConfirmation) {
-      if (!event.decisionCompleter.isCompleted) {
-        event.decisionCompleter.complete(true);
-      }
-      return;
-    }
-
-    final navContext = rootNavigatorKey.currentContext;
-    if (navContext == null || !navContext.mounted) {
-      if (!event.decisionCompleter.isCompleted) {
-        event.decisionCompleter.complete(false);
-      }
-      return;
-    }
-
-    showModalBottomSheet(
-      context: navContext,
-      isDismissible: false,
-      enableDrag: false,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => IncomingFileSheet(
-        offer: event.offer,
-        senderDeviceName: event.senderDeviceName,
-        saveLocation: settings.saveFolder,
-        onDecision: (accepted) {
-          Navigator.pop(ctx);
-          if (!event.decisionCompleter.isCompleted) {
-            event.decisionCompleter.complete(accepted);
-          }
-        },
-        onPickLocation: () {
-          ScaffoldMessenger.maybeOf(navContext)?.showSnackBar(
-            const SnackBar(content: Text("Dapat diubah di tab Pengaturan")),
+  void _initFloatingOverlayBridge() {
+    FloatingOverlayService.registerHandlers(
+      onSendText: (text) async {
+        final activeDevice = ref.read(activeDeviceProvider);
+        final status = ref.read(connectionStatusProvider);
+        if (activeDevice == null || status != ConnectionStatus.connected) {
+          return false;
+        }
+        await ref.read(transfersProvider.notifier).sendText(
+              text,
+              targetDeviceId: activeDevice.deviceId,
+            );
+        return true;
+      },
+      onOpenFile: (savedPath) async {
+        try {
+          await FileTransferManager.openFileSafely(savedPath);
+          return true;
+        } catch (_) {
+          return false;
+        }
+      },
+      onNavigate: (route) {
+        if (route == '/pasangkan') {
+          appRouter.go('/kirim');
+          appRouter.push('/pasangkan');
+        } else if (route == '/riwayat' || route == '/perangkat' || route == '/pengaturan') {
+          appRouter.go(route);
+        } else {
+          appRouter.go('/kirim');
+        }
+      },
+      onUpdateSetting: (key, value) async {
+        final notifier = ref.read(settingsProvider.notifier);
+        if (key == 'requireFileConfirmation' && value is bool) {
+          await notifier.updateRequireConfirmation(value);
+          return true;
+        }
+        if (key == 'themeMode' && value is String) {
+          final mode = ThemeModeOption.values.firstWhere(
+            (m) => m.name == value,
+            orElse: () => ThemeModeOption.system,
           );
-        },
-      ),
+          await notifier.updateThemeMode(mode);
+          return true;
+        }
+        return false;
+      },
+    );
+
+    _overlaySubscriptions.addAll([
+      ref.listenManual<SettingsData>(settingsProvider, (prev, next) {
+        if (prev?.autoFloatingBubble == true && !next.autoFloatingBubble) {
+          FloatingOverlayService.stopOverlay();
+        } else {
+          _syncOverlayStateNow();
+        }
+      }),
+      ref.listenManual<ConnectionStatus>(connectionStatusProvider, (_, __) {
+        _syncOverlayStateNow();
+      }),
+      ref.listenManual<DeviceItem?>(activeDeviceProvider, (_, __) {
+        _syncOverlayStateNow();
+      }),
+      ref.listenManual<List<TransferItem>>(transfersProvider, (_, __) {
+        _scheduleOverlaySync();
+      }),
+      ref.listenManual<Map<String, int>>(pinnedOrderProvider, (_, __) {
+        _scheduleOverlaySync();
+      }),
+    ]);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _isAppForeground = true;
+      FloatingOverlayService.hideOverlay();
+      _syncOverlayStateNow();
+    } else if (state == AppLifecycleState.paused) {
+      _isAppForeground = false;
+      _handleAppMinimized();
+    }
+  }
+
+  @override
+  void didChangePlatformBrightness() {
+    super.didChangePlatformBrightness();
+    _syncOverlayStateNow();
+  }
+
+  Future<void> _handleAppMinimized() async {
+    final settings = ref.read(settingsProvider);
+    if (!settings.autoFloatingBubble) {
+      await FloatingOverlayService.hideOverlay();
+      return;
+    }
+
+    final hasPermission = await FloatingOverlayService.hasOverlayPermission();
+    if (!hasPermission || _isAppForeground) {
+      await _syncOverlayStateNow();
+      return;
+    }
+
+    await FloatingOverlayService.showBubble(_buildCurrentOverlayPayload());
+  }
+
+  void _scheduleOverlaySync() {
+    _syncDebounce?.cancel();
+    _syncDebounce = Timer(const Duration(milliseconds: 60), () {
+      if (mounted) {
+        _syncOverlayStateNow();
+      }
+    });
+  }
+
+  Future<void> _syncOverlayStateNow() async {
+    await FloatingOverlayService.syncState(_buildCurrentOverlayPayload());
+  }
+
+  Map<String, dynamic> _buildCurrentOverlayPayload() {
+    final settings = ref.read(settingsProvider);
+    final connectionStatus = ref.read(connectionStatusProvider);
+    final activeDevice = ref.read(activeDeviceProvider);
+    final transfers = ref.read(transfersProvider);
+    final pinnedOrder = ref.read(pinnedOrderProvider);
+    final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
+
+    return FloatingOverlayService.buildOverlayPayload(
+      settings: settings,
+      platformBrightness: platformBrightness,
+      isAppForeground: _isAppForeground,
+      connectionStatus: connectionStatus,
+      activeDevice: activeDevice,
+      transfers: transfers,
+      pinnedOrder: pinnedOrder,
+    );
+  }
+
+  void _handleIncomingFileOffer(IncomingFileOfferEvent event) {
+    _incomingOfferCoordinator.enqueue(
+      event: event,
+      readSettings: () => ref.read(settingsProvider),
+      getNavigatorContext: () => rootNavigatorKey.currentContext,
     );
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _syncDebounce?.cancel();
+    for (final sub in _overlaySubscriptions) {
+      sub.close();
+    }
+    _overlaySubscriptions.clear();
+    FloatingOverlayService.clearHandlers();
     _shareSub?.cancel();
     _offerSub?.cancel();
     ShareReceiverService.dispose();

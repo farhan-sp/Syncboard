@@ -161,7 +161,7 @@ class TextTransferManager {
       kind: isUrl ? TransferKind.link : TransferKind.text,
       textBody: msg.body, // Preserved exactly as sent
       status: TransferStatus.done,
-      createdAt: DateTime.fromMillisecondsSinceEpoch(msg.ts),
+      createdAt: msg.ts > 0 ? DateTime.fromMillisecondsSinceEpoch(msg.ts) : now,
     );
 
     // 3. Save to SQLite database

@@ -19,6 +19,7 @@ class SettingsNotifier extends StateNotifier<SettingsData> {
           requireFileConfirmation: true,
           themeMode: ThemeModeOption.system,
           defaultPort: 48620,
+          autoFloatingBubble: false,
         ));
 
   Future<void> loadSettings() async {
@@ -32,6 +33,8 @@ class SettingsNotifier extends StateNotifier<SettingsData> {
       final reqConfirm = prefs.getBool('settings_require_confirmation') ?? state.requireFileConfirmation;
       final themeStr = prefs.getString('settings_theme_mode') ?? 'system';
       final port = prefs.getInt('settings_default_port') ?? state.defaultPort;
+      final autoFloatingBubble =
+          prefs.getBool('settings_auto_floating_bubble') ?? state.autoFloatingBubble;
 
       final retentionMode = retentionStr == 'kirim_sekali' ? RetentionMode.sendOnce : RetentionMode.save;
       final themeMode = ThemeModeOption.values.firstWhere(
@@ -47,6 +50,7 @@ class SettingsNotifier extends StateNotifier<SettingsData> {
         requireFileConfirmation: reqConfirm,
         themeMode: themeMode,
         defaultPort: port,
+        autoFloatingBubble: autoFloatingBubble,
       );
     } catch (_) {}
   }
@@ -91,5 +95,11 @@ class SettingsNotifier extends StateNotifier<SettingsData> {
     state = state.copyWith(defaultPort: port);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('settings_default_port', port);
+  }
+
+  Future<void> updateAutoFloatingBubble(bool enabled) async {
+    state = state.copyWith(autoFloatingBubble: enabled);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('settings_auto_floating_bubble', enabled);
   }
 }

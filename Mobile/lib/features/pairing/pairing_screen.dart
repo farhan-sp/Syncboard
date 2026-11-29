@@ -1,13 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../core/connection/connection_provider.dart';
-import '../../core/crypto/crypto_utils.dart';
+import '../../core/connection/tls_pinned_client.dart';
 import '../../core/db/database_service.dart';
-import '../../core/db/models.dart';
 import '../../core/db/settings_provider.dart';
 import '../../core/pairing/pairing_manager.dart';
 import '../../core/protocol/protocol_models.dart';
@@ -15,7 +16,16 @@ import '../../core/secrets/secure_storage_service.dart';
 import '../../shared/theme/app_theme.dart';
 
 class PairingScreen extends ConsumerStatefulWidget {
-  const PairingScreen({super.key});
+  final PairingManager? pairingManager;
+  final bool requestCameraPermissionOnInit;
+  final Stream<String>? testQrStream;
+
+  const PairingScreen({
+    super.key,
+    this.pairingManager,
+    this.requestCameraPermissionOnInit = true,
+    this.testQrStream,
+  });
 
   @override
   ConsumerState<PairingScreen> createState() => _PairingScreenState();
@@ -24,40 +34,62 @@ class PairingScreen extends ConsumerStatefulWidget {
 class _PairingScreenState extends ConsumerState<PairingScreen> {
   final MobileScannerController _scannerController = MobileScannerController();
   bool _hasCameraPermission = false;
-  bool _isCheckingPermission = true;
-  bool _isProcessing = false;
+  bool _isConnecting = false;
+  bool _isSheetOpen = false;
+  String? _errorTitle;
   String? _errorMessage;
-  PairingSession? _activeSession;
 
   late final PairingManager _pairingManager;
+  StreamSubscription<String>? _testQrSub;
 
   @override
   void initState() {
     super.initState();
-    _pairingManager = PairingManager(
-      secureStorage: SecureStorageService(),
-      databaseService: DatabaseService(),
-    );
-    _checkAndRequestCameraPermission();
+    _pairingManager = widget.pairingManager ??
+        PairingManager(
+          secureStorage: SecureStorageService(),
+          databaseService: DatabaseService(),
+        );
+    if (widget.testQrStream != null) {
+      _testQrSub = widget.testQrStream!.listen(_handleScannedQrString);
+    }
+    if (widget.requestCameraPermissionOnInit) {
+      _checkAndRequestCameraPermission();
+    }
   }
 
   @override
   void dispose() {
+    _testQrSub?.cancel();
     _scannerController.dispose();
     super.dispose();
+  }
+
+  Future<void> _stopScannerSafely() async {
+    if (!_hasCameraPermission) return;
+    try {
+      await _scannerController.stop();
+    } catch (_) {}
+  }
+
+  Future<void> _startScannerSafely() async {
+    if (!_hasCameraPermission) return;
+    try {
+      await _scannerController.start();
+    } catch (_) {}
   }
 
   Future<void> _checkAndRequestCameraPermission() async {
     final status = await Permission.camera.status;
     if (status.isGranted) {
+      if (!mounted) return;
       setState(() {
         _hasCameraPermission = true;
-        _isCheckingPermission = false;
       });
       return;
     }
 
-    setState(() => _isCheckingPermission = false);
+    final p = context.palette;
 
     // Show explanation dialog in Indonesian before requesting
     if (!mounted) return;
@@ -70,12 +102,15 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
           "SyncBoard memerlukan izin akses kamera untuk memindai kode QR dari aplikasi desktop SyncBoard secara langsung.",
         ),
         actions: [
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.pop(ctx, false),
             child: const Text("Batal"),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.tealPrimary),
+            style: FilledButton.styleFrom(
+              backgroundColor: p.accent,
+              foregroundColor: p.onAccent,
+            ),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text("Izinkan"),
           ),
@@ -85,17 +120,72 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
 
     if (proceed == true) {
       final requested = await Permission.camera.request();
+      if (!mounted) return;
       setState(() {
         _hasCameraPermission = requested.isGranted;
       });
     }
   }
 
-  void _handleScannedQrString(String rawData) async {
-    if (_isProcessing) return;
+  void _showFailureNotification(Object err) {
+    final String title;
+    final String message;
+
+    if (err is QrExpiredException) {
+      title = "Kode QR Kedaluwarsa";
+      message = err.message;
+    } else if (err is FormatException) {
+      title = "Kode QR Tidak Valid";
+      message = err.message.isNotEmpty
+          ? err.message
+          : "Kode QR tidak dikenali oleh SyncBoard.";
+    } else if (err is PairingRejectedException) {
+      title = "Pemasangan Ditolak";
+      message = err.message;
+    } else if (err is CertificateFingerprintMismatchException) {
+      title = "Verifikasi Keamanan Gagal";
+      message = err.toString();
+    } else if (err is HostUnreachableException) {
+      title = "Gagal Terhubung ke Desktop";
+      message = err.toString();
+    } else if (err is TimeoutException) {
+      title = "Batas Waktu Pemasangan Habis";
+      message = err.message ?? "Batas waktu pemasangan habis. Desktop tidak merespons.";
+    } else if (err is SocketException) {
+      title = "Gagal Terhubung ke Desktop";
+      message = "Koneksi jaringan gagal (${err.message}). Pastikan perangkat berada di Wi-Fi yang sama.";
+    } else {
+      title = "Pemasangan Perangkat Gagal";
+      message = err
+          .toString()
+          .replaceFirst('Exception: ', '')
+          .replaceFirst('FormatException: ', '');
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _isConnecting = false;
+      _isSheetOpen = false;
+      _errorTitle = title;
+      _errorMessage = message;
+    });
+
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.hideCurrentSnackBar();
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text("$title: $message"),
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+
+  Future<void> _handleScannedQrString(String rawData) async {
+    if (_isConnecting || _isSheetOpen) return;
 
     setState(() {
-      _isProcessing = true;
+      _isConnecting = true;
+      _errorTitle = null;
       _errorMessage = null;
     });
 
@@ -115,7 +205,7 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
       final settings = ref.read(settingsProvider);
 
       // Pause scanner while showing bottom sheet
-      _scannerController.stop();
+      await _stopScannerSafely();
 
       // Initiate handshake: connect, verify cert fingerprint, derive 6-digit code
       final session = await _pairingManager.initiatePairing(
@@ -123,197 +213,277 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
         phoneDeviceName: settings.deviceName,
       );
 
-      _activeSession = session;
-
       if (!mounted) return;
+      setState(() {
+        _isConnecting = false;
+        _isSheetOpen = true;
+      });
       _showPairingBottomSheet(session);
     } catch (e) {
-      setState(() {
-        _isProcessing = false;
-        _errorMessage = e.toString().replaceFirst('Exception: ', '');
-      });
-      _scannerController.start();
+      _showFailureNotification(e);
+      await _startScannerSafely();
     }
   }
 
+  Future<void> _showPairingSuccessDialog(String deviceName) async {
+    final p = context.palette;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: p.border, width: 1),
+        ),
+        title: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: const Color(0xFF22C55E).withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(
+                Icons.check_circle_rounded,
+                color: Color(0xFF22C55E),
+                size: 24,
+              ),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Text(
+                "Pemasangan Perangkat Berhasil",
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          "Perangkat '$deviceName' telah berhasil dipasangkan dan siap digunakan.",
+          style: TextStyle(fontSize: 13, color: p.textMuted, height: 1.4),
+        ),
+        actions: [
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: p.accent,
+              foregroundColor: p.onAccent,
+            ),
+            onPressed: () => Navigator.of(dialogCtx).pop(),
+            child: const Text("Selesai", style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showPairingBottomSheet(PairingSession session) {
+    final p = context.palette;
+    bool isWaitingApproval = false;
+
     showModalBottomSheet(
       context: context,
+      backgroundColor: p.surface,
+      isScrollControlled: true,
       isDismissible: false,
       enableDrag: false,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        side: BorderSide(color: p.border, width: 1),
       ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: AppColors.tealPrimary.withOpacity(0.12),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.phonelink_ring_rounded, color: AppColors.tealPrimary, size: 28),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                "Konfirmasi Pemasangan",
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                "Desktop: ${session.qrPayload.deviceName} (${session.connectedHost}:${session.qrPayload.port})",
-                style: const TextStyle(fontSize: 13, color: AppColors.slate600),
-              ),
-              const SizedBox(height: 20),
-
-              // Verification Code Card (e.g. "482-915")
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 20),
-                decoration: BoxDecoration(
-                  color: AppColors.tealContainerLight,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Column(
-                  children: [
-                    const Text(
-                      "KODE VERIFIKASI",
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 1.2,
-                        color: AppColors.tealPrimaryDark,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      session.verificationCode,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 34,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 4,
-                        color: AppColors.tealPrimaryDark,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      "Pastikan kode di atas cocok dengan yang tampil di layar desktop Anda.",
-                      style: TextStyle(fontSize: 11, color: AppColors.tealPrimaryDark),
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 24),
-
-              // Action Buttons: Pasangkan vs Batal
-              Row(
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => PopScope(
+          canPop: false,
+          child: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                      onPressed: () {
-                        _pairingManager.cancelPairing(session);
-                        Navigator.pop(ctx);
-                        setState(() {
-                          _isProcessing = false;
-                          _activeSession = null;
-                        });
-                        _scannerController.start();
-                      },
-                      child: const Text("Batal"),
+                  Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      color: p.tile,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: p.border, width: 1),
+                    ),
+                    child: Icon(Icons.verified_user_outlined, color: p.accent, size: 28),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    "Konfirmasi Pemasangan",
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: p.text),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    "Desktop: ${session.qrPayload.deviceName} (${session.connectedHost}:${session.qrPayload.port})",
+                    style: TextStyle(fontSize: 13, color: p.textMuted),
+                  ),
+                  const SizedBox(height: 20),
+
+                  // Verification Code Card matching Desktop QRDialog
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 20),
+                    decoration: BoxDecoration(
+                      color: p.surfaceInset,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: p.border, width: 1),
+                    ),
+                    child: Column(
+                      children: [
+                        Text(
+                          "KODE VERIFIKASI IDENTIK",
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.2,
+                            color: p.accent,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          session.verificationCode,
+                          style: TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 32,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 4,
+                            color: p.text,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          isWaitingApproval
+                              ? "Menunggu persetujuan di layar desktop Anda..."
+                              : "Pastikan kode 6-digit di atas persis sama dengan yang tampil di layar desktop Anda.",
+                          style: TextStyle(fontSize: 11, color: p.textMuted),
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.tealPrimary,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+
+                  const SizedBox(height: 24),
+
+                  // Action Buttons: Batal vs Pasangkan
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: p.dangerBg,
+                            foregroundColor: p.dangerText,
+                            side: BorderSide(color: p.dangerBorder, width: 1),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          onPressed: isWaitingApproval
+                              ? null
+                              : () async {
+                                  _pairingManager.cancelPairing(session);
+                                  Navigator.pop(ctx);
+                                  if (mounted) {
+                                    setState(() {
+                                      _isConnecting = false;
+                                      _isSheetOpen = false;
+                                    });
+                                  }
+                                  await _startScannerSafely();
+                                },
+                          child: const Text("Batal", style: TextStyle(fontWeight: FontWeight.w600)),
+                        ),
                       ),
-                      onPressed: () async {
-                        try {
-                          // Await desktop approval (user presses "Izinkan" on desktop)
-                          final pairedDevice = await _pairingManager.awaitDesktopApproval(session);
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: p.accent,
+                            foregroundColor: p.onAccent,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          onPressed: isWaitingApproval
+                              ? null
+                              : () async {
+                                  final messenger = ScaffoldMessenger.maybeOf(context);
+                                  setSheetState(() {
+                                    isWaitingApproval = true;
+                                  });
+                                  try {
+                                    // Await desktop approval (user presses "Izinkan" on desktop)
+                                    final pairedDevice =
+                                        await _pairingManager.awaitDesktopApproval(session);
 
-                          ref.read(trustedDevicesProvider.notifier).state = [
-                            ...ref.read(trustedDevicesProvider).where((d) => d.deviceId != pairedDevice.deviceId),
-                            pairedDevice,
-                          ];
-                          ref.read(activeDeviceProvider.notifier).state = pairedDevice;
-                          ref.read(connectionManagerProvider).connectToDevice(pairedDevice);
+                                    ref.read(trustedDevicesProvider.notifier).addDevice(pairedDevice);
+                                    ref.read(activeDeviceProvider.notifier).state = pairedDevice;
+                                    ref.read(connectionManagerProvider).connectToDevice(pairedDevice);
 
-                          if (!mounted) return;
-                          Navigator.pop(ctx);
-                          context.pop();
+                                    if (!mounted) return;
+                                    if (ctx.mounted && Navigator.of(ctx).canPop()) {
+                                      Navigator.pop(ctx);
+                                    }
 
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text("Berhasil memasangkan dengan ${pairedDevice.name}!")),
-                          );
-                        } catch (err) {
-                          if (!mounted) return;
-                          Navigator.pop(ctx);
-                          setState(() {
-                            _isProcessing = false;
-                            _errorMessage = err.toString().replaceFirst('Exception: ', '');
-                          });
-                          _scannerController.start();
-                        }
-                      },
-                      child: const Text("Pasangkan"),
-                    ),
+                                    await _showPairingSuccessDialog(pairedDevice.name);
+                                    if (!mounted) return;
+
+                                    setState(() {
+                                      _isConnecting = false;
+                                      _isSheetOpen = false;
+                                    });
+
+                                    final router = GoRouter.maybeOf(context);
+                                    if (router != null && router.canPop()) {
+                                      router.pop();
+                                    } else if (Navigator.of(context).canPop()) {
+                                      Navigator.of(context).pop();
+                                    }
+
+                                    messenger?.hideCurrentSnackBar();
+                                    messenger?.showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          "Pemasangan perangkat berhasil: ${pairedDevice.name}",
+                                        ),
+                                      ),
+                                    );
+                                  } catch (err) {
+                                    if (!mounted) return;
+                                    if (ctx.mounted && Navigator.of(ctx).canPop()) {
+                                      Navigator.pop(ctx);
+                                    }
+                                    _showFailureNotification(err);
+                                    await _startScannerSafely();
+                                  }
+                                },
+                          child: isWaitingApproval
+                              ? SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: p.onAccent,
+                                  ),
+                                )
+                              : const Text("Pasangkan", style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  void _simulateScanValidQr() {
-    final mockQr = QrPayload(
-      v: 1,
-      deviceId: 'desktop-macbook-pro',
-      deviceName: 'MacBook Pro Desktop',
-      hosts: ['192.168.1.105'],
-      port: 48620,
-      certFingerprint: 'SHA256:4A:8B:1C:2D:3E:4F:5A:6B:7C:8D:9E:0F:1A:2B:3C:4D:5E:6F:7A:8B:9C:0D:1E:2F:3A:4B:5C:6D:7E:8F:90:12',
-      pairToken: 'bW9jay1wYWlyLXRva2VuLTMyeHl6MTIzNDU2',
-      expiresAt: (DateTime.now().millisecondsSinceEpoch ~/ 1000) + 120,
-    );
-    _handleScannedQrString(jsonEncode(mockQr.toJson()));
-  }
-
-  void _simulateScanExpiredQr() {
-    final expiredQr = QrPayload(
-      v: 1,
-      deviceId: 'desktop-macbook-pro',
-      deviceName: 'MacBook Pro Desktop',
-      hosts: ['192.168.1.105'],
-      port: 48620,
-      certFingerprint: 'SHA256:4A:8B:1C:2D:3E:4F:5A:6B:7C:8D:9E:0F:1A:2B:3C:4D:5E:6F:7A:8B:9C:0D:1E:2F:3A:4B:5C:6D:7E:8F:90:12',
-      pairToken: 'bW9jay1wYWlyLXRva2VuLTMyeHl6MTIzNDU2',
-      expiresAt: (DateTime.now().millisecondsSinceEpoch ~/ 1000) - 60, // Expired
-    );
-    _handleScannedQrString(jsonEncode(expiredQr.toJson()));
-  }
-
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final p = context.palette;
 
     return Scaffold(
       appBar: AppBar(
@@ -331,148 +501,147 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
           ),
         ],
       ),
-      body: Column(
+      body: Stack(
+        alignment: Alignment.center,
         children: [
-          // Viewfinder Camera Area
-          Expanded(
-            flex: 3,
-            child: Stack(
+          if (_hasCameraPermission)
+            MobileScanner(
+              controller: _scannerController,
+              onDetect: (capture) {
+                final barcodes = capture.barcodes;
+                for (final barcode in barcodes) {
+                  if (barcode.rawValue != null) {
+                    _handleScannedQrString(barcode.rawValue!);
+                    break;
+                  }
+                }
+              },
+            )
+          else
+            Container(
+              color: const Color(0xFF1A1A1A),
               alignment: Alignment.center,
-              children: [
-                if (_hasCameraPermission)
-                  MobileScanner(
-                    controller: _scannerController,
-                    onDetect: (capture) {
-                      final barcodes = capture.barcodes;
-                      for (final barcode in barcodes) {
-                        if (barcode.rawValue != null) {
-                          _handleScannedQrString(barcode.rawValue!);
-                          break;
-                        }
-                      }
-                    },
-                  )
-                else
-                  Container(
-                    color: isDark ? AppColors.slate900 : Colors.black87,
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.camera_alt_outlined, color: Colors.white54, size: 54),
-                        const SizedBox(height: 12),
-                        const Text(
-                          "Kamera Tidak Aktif",
-                          style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          "Tekan tombol di bawah untuk memberikan izin kamera atau gunakan tombol simulasi.",
-                          style: TextStyle(color: Colors.white70, fontSize: 12),
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 12),
-                        OutlinedButton(
-                          onPressed: _checkAndRequestCameraPermission,
-                          child: const Text("Minta Izin Kamera", style: TextStyle(color: Colors.white)),
-                        ),
-                      ],
-                    ),
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.camera_alt_outlined, color: Colors.white54, size: 54),
+                  const SizedBox(height: 12),
+                  const Text(
+                    "Kamera Tidak Aktif",
+                    style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
                   ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    "Tekan tombol di bawah untuk memberikan izin akses kamera.",
+                    style: TextStyle(color: Colors.white70, fontSize: 12),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: Colors.transparent,
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white54),
+                    ),
+                    onPressed: _checkAndRequestCameraPermission,
+                    child: const Text("Minta Izin Kamera"),
+                  ),
+                ],
+              ),
+            ),
 
-                // Scan Frame Reticle
-                Container(
-                  width: 260,
-                  height: 260,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: AppColors.tealPrimary, width: 3),
-                  ),
-                  child: Center(
-                    child: _isProcessing
-                        ? const CircularProgressIndicator(color: AppColors.tealPrimary)
-                        : null,
-                  ),
-                ),
-
-                // Text Instruction
-                Positioned(
-                  bottom: 24,
-                  left: 20,
-                  right: 20,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.7),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: const Text(
-                      "Arahkan kamera ke kode QR yang tampil di desktop SyncBoard",
-                      style: TextStyle(color: Colors.white, fontSize: 13),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                ),
-              ],
+          // Scan Frame Reticle
+          Container(
+            width: 260,
+            height: 260,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: p.accent, width: 3),
+            ),
+            child: Center(
+              child: _isConnecting
+                  ? CircularProgressIndicator(color: p.accent)
+                  : null,
             ),
           ),
 
-          // Lower Panel (Error Messages and Testing Simulators)
-          Expanded(
-            flex: 2,
-            child: Container(
-              padding: const EdgeInsets.all(20),
-              color: isDark ? AppColors.slate800 : Colors.white,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (_errorMessage != null) ...[
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: AppColors.statusFailed.withOpacity(0.12),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Row(
+          // Floating Failure Notification Banner (for invalid/expired QR & pairing failures)
+          if (_errorMessage != null)
+            Positioned(
+              top: 16,
+              left: 16,
+              right: 16,
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: p.dangerBg,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: p.dangerBorder, width: 1),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.error_outline_rounded, color: p.dangerText, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Icon(Icons.error_outline_rounded, color: AppColors.statusFailed, size: 20),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _errorMessage!,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppColors.statusFailed,
-                                fontWeight: FontWeight.w500,
+                          if (_errorTitle != null)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 2),
+                              child: Text(
+                                _errorTitle!,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: p.dangerText,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
+                            ),
+                          Text(
+                            _errorMessage!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: p.dangerText,
+                              fontWeight: FontWeight.w500,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    IconButton(
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                      icon: Icon(Icons.close_rounded, color: p.dangerText, size: 18),
+                      onPressed: () {
+                        setState(() {
+                          _errorTitle = null;
+                          _errorMessage = null;
+                        });
+                      },
+                    ),
                   ],
+                ),
+              ),
+            ),
 
-                  const Text(
-                    "Opsi Uji Coba Cepat (Simulator QR Desktop):",
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-
-                  FilledButton.tonalIcon(
-                    onPressed: _isProcessing ? null : _simulateScanValidQr,
-                    icon: const Icon(Icons.qr_code_2_rounded),
-                    label: const Text("Uji Pindai QR Valid (Desktop)"),
-                  ),
-                  const SizedBox(height: 8),
-
-                  OutlinedButton.icon(
-                    onPressed: _isProcessing ? null : _simulateScanExpiredQr,
-                    icon: const Icon(Icons.timer_off_outlined),
-                    label: const Text("Uji QR Kedaluwarsa (Error Handling)"),
-                  ),
-                ],
+          // Text Instruction
+          Positioned(
+            bottom: 32,
+            left: 20,
+            right: 20,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.75),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: const Text(
+                "Arahkan kamera ke kode QR yang tampil di desktop SyncBoard",
+                style: TextStyle(color: Colors.white, fontSize: 13),
+                textAlign: TextAlign.center,
               ),
             ),
           ),

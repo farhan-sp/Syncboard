@@ -12,8 +12,7 @@ enum RiwayatFilter {
   text('Teks'),
   link('Tautan'),
   photo('Foto'),
-  file('File'),
-  pinned('Disematkan');
+  file('File');
 
   final String label;
   const RiwayatFilter(this.label);
@@ -34,7 +33,6 @@ class _RiwayatScreenState extends ConsumerState<RiwayatScreen> {
 
   List<TransferItem> _filterItems(List<TransferItem> allItems) {
     return allItems.where((item) {
-      // 1. Filter Chip
       switch (_selectedFilter) {
         case RiwayatFilter.all:
           break;
@@ -50,12 +48,8 @@ class _RiwayatScreenState extends ConsumerState<RiwayatScreen> {
         case RiwayatFilter.file:
           if (item.kind != TransferKind.file) return false;
           break;
-        case RiwayatFilter.pinned:
-          if (!item.pinned) return false;
-          break;
       }
 
-      // 2. Search query
       if (_searchQuery.isNotEmpty) {
         final query = _searchQuery.toLowerCase();
         final textMatches = item.textBody?.toLowerCase().contains(query) ?? false;
@@ -90,15 +84,26 @@ class _RiwayatScreenState extends ConsumerState<RiwayatScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     final allTransfers = ref.watch(transfersProvider);
+    final pinnedOrder = ref.watch(pinnedOrderProvider);
     final filteredTransfers = _filterItems(allTransfers);
-    final pinnedTransfers = filteredTransfers.where((t) => t.pinned).toList();
-    final nonPinnedTransfers = filteredTransfers.where((t) => !t.pinned).toList();
+
+    final pinnedTransfers = filteredTransfers.where((t) => t.pinned).toList()
+      ..sort((a, b) {
+        final pinB = pinnedOrder[b.id] ?? 0;
+        final pinA = pinnedOrder[a.id] ?? 0;
+        if (pinB != pinA) return pinB.compareTo(pinA);
+        return b.createdAt.compareTo(a.createdAt);
+      });
+
+    final nonPinnedTransfers = filteredTransfers.where((t) => !t.pinned).toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
     final groupedTransfers = _groupByDate(nonPinnedTransfers);
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
     return Scaffold(
+      backgroundColor: p.chatBg,
       appBar: AppBar(
         title: _isSelectionMode
             ? Text("${_selectedItemIds.length} Dipilih")
@@ -117,7 +122,7 @@ class _RiwayatScreenState extends ConsumerState<RiwayatScreen> {
         actions: [
           if (_isSelectionMode) ...[
             IconButton(
-              icon: const Icon(Icons.push_pin_rounded),
+              icon: Icon(Icons.push_pin_rounded, color: p.accent),
               tooltip: "Sematkan / Lepas Sematan",
               onPressed: () {
                 for (final id in _selectedItemIds) {
@@ -130,7 +135,7 @@ class _RiwayatScreenState extends ConsumerState<RiwayatScreen> {
               },
             ),
             IconButton(
-              icon: const Icon(Icons.delete_rounded, color: AppColors.statusFailed),
+              icon: Icon(Icons.delete_rounded, color: p.dangerText),
               tooltip: "Hapus Dipilih",
               onPressed: () {
                 for (final id in _selectedItemIds) {
@@ -145,7 +150,7 @@ class _RiwayatScreenState extends ConsumerState<RiwayatScreen> {
           ] else ...[
             if (allTransfers.isNotEmpty)
               IconButton(
-                icon: const Icon(Icons.delete_sweep_rounded),
+                icon: Icon(Icons.delete_sweep_rounded, color: p.textSecondary),
                 tooltip: "Hapus Semua",
                 onPressed: () => _confirmClearAll(context),
               ),
@@ -154,27 +159,33 @@ class _RiwayatScreenState extends ConsumerState<RiwayatScreen> {
       ),
       body: Column(
         children: [
-          // Search Field
+          // Search Field matching Desktop inset input
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
             child: TextField(
               onChanged: (val) => setState(() => _searchQuery = val.trim()),
+              style: TextStyle(color: p.text, fontSize: 13),
               decoration: InputDecoration(
                 hintText: "Cari riwayat transfer...",
-                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                hintStyle: TextStyle(color: p.textMuted, fontSize: 13),
+                prefixIcon: Icon(Icons.search_rounded, size: 19, color: p.textMuted),
                 filled: true,
-                fillColor: isDark ? AppColors.slate800 : AppColors.slate100,
+                fillColor: p.surfaceInset,
                 isDense: true,
-                contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                border: OutlineInputBorder(
+                contentPadding: const EdgeInsets.symmetric(vertical: 11, horizontal: 12),
+                enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
+                  borderSide: BorderSide(color: p.border, width: 1),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: p.accent, width: 1.5),
                 ),
               ),
             ),
           ),
 
-          // Filter Chips
+          // Filter Chips aligned with Desktop chip-border & accent
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -183,17 +194,28 @@ class _RiwayatScreenState extends ConsumerState<RiwayatScreen> {
                 final isSelected = _selectedFilter == f;
                 return Padding(
                   padding: const EdgeInsets.only(right: 8),
-                  child: FilterChip(
-                    selected: isSelected,
-                    label: Text(f.label),
-                    onSelected: (_) => setState(() => _selectedFilter = f),
-                    selectedColor: AppColors.tealPrimary,
-                    labelStyle: TextStyle(
-                      color: isSelected ? Colors.white : (isDark ? AppColors.slate50 : AppColors.slate900),
-                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                      fontSize: 12,
+                  child: InkWell(
+                    onTap: () => setState(() => _selectedFilter = f),
+                    borderRadius: BorderRadius.circular(999),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: isSelected ? p.accent : p.surface,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: isSelected ? p.accent : p.chipBorder,
+                          width: 1,
+                        ),
+                      ),
+                      child: Text(
+                        f.label,
+                        style: TextStyle(
+                          color: isSelected ? p.onAccent : p.textSecondary,
+                          fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                          fontSize: 12,
+                        ),
+                      ),
                     ),
-                    checkmarkColor: Colors.white,
                   ),
                 );
               }).toList(),
@@ -203,64 +225,84 @@ class _RiwayatScreenState extends ConsumerState<RiwayatScreen> {
           // Retention Explanatory Banner
           Container(
             width: double.infinity,
-            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            padding: const EdgeInsets.all(10),
+            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
-              color: isDark ? AppColors.slate800 : AppColors.slate100,
-              borderRadius: BorderRadius.circular(8),
+              color: p.surfaceInset,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: p.border, width: 1),
             ),
-            child: Text(
-              "Menghapus riwayat hanya berlaku di perangkat ini; berkas yang tersimpan tetap ada di penyimpanan.",
-              style: TextStyle(
-                fontSize: 11,
-                color: isDark ? AppColors.slate400 : AppColors.slate600,
-              ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline_rounded, size: 15, color: p.accent),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    "Menghapus riwayat hanya berlaku di perangkat ini; berkas yang tersimpan tetap ada di penyimpanan.",
+                    style: TextStyle(fontSize: 11, color: p.textMuted, height: 1.35),
+                  ),
+                ),
+              ],
             ),
           ),
 
           // Main List
           Expanded(
             child: filteredTransfers.isEmpty
-                ? _buildEmptyState(isDark)
+                ? _buildEmptyState(p)
                 : ListView(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
                     children: [
                       // Pinned Section
-                      if (pinnedTransfers.isNotEmpty && _selectedFilter != RiwayatFilter.pinned) ...[
-                        Row(
-                          children: [
-                            const Icon(Icons.push_pin_rounded, size: 16, color: AppColors.tealPrimary),
-                            const SizedBox(width: 6),
-                            Text(
-                              "DISEMATKAN (${pinnedTransfers.length})",
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                                color: AppColors.tealPrimary,
-                                letterSpacing: 0.8,
+                      if (pinnedTransfers.isNotEmpty) ...[
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Row(
+                            children: [
+                              Icon(Icons.push_pin_rounded, size: 15, color: p.accent),
+                              const SizedBox(width: 6),
+                              Text(
+                                "DISEMATKAN (${pinnedTransfers.length})",
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: p.accent,
+                                  letterSpacing: 0.8,
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                        const SizedBox(height: 8),
-                        ...pinnedTransfers.map((item) => _buildTransferTile(item, isDark)),
-                        const Divider(height: 24),
+                        ...pinnedTransfers.map((item) => _buildTransferTile(item, p, showFullDate: true)),
+                        Divider(height: 24, color: p.divider),
                       ],
 
                       // Date Grouped Sections
                       for (final entry in groupedTransfers.entries) ...[
                         Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Text(
-                            entry.key,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.bold,
-                              color: isDark ? AppColors.slate400 : AppColors.slate600,
+                          padding: const EdgeInsets.only(top: 6, bottom: 10),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: p.dateChipBg,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(color: p.border, width: 1),
+                              ),
+                              child: Text(
+                                entry.key,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: p.dateChipText,
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                        ...entry.value.map((item) => _buildTransferTile(item, isDark)),
+                        ...entry.value.map((item) => _buildTransferTile(item, p)),
                       ],
                     ],
                   ),
@@ -270,169 +312,210 @@ class _RiwayatScreenState extends ConsumerState<RiwayatScreen> {
     );
   }
 
-  Widget _buildTransferTile(TransferItem item, bool isDark) {
+  Widget _buildTransferTile(TransferItem item, SyncBoardPalette p, {bool showFullDate = false}) {
     final isSelected = _selectedItemIds.contains(item.id);
+    final isIncoming = item.direction == TransferDirection.incoming;
 
-    return Dismissible(
-      key: Key(item.id),
-      direction: DismissDirection.horizontal,
-      background: Container(
-        alignment: Alignment.centerLeft,
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        color: AppColors.tealPrimary,
-        child: const Icon(Icons.push_pin_rounded, color: Colors.white),
-      ),
-      secondaryBackground: Container(
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        color: AppColors.statusFailed,
-        child: const Icon(Icons.delete_rounded, color: Colors.white),
-      ),
-      confirmDismiss: (direction) async {
-        if (direction == DismissDirection.startToEnd) {
-          ref.read(transfersProvider.notifier).togglePin(item.id);
-          return false; // Don't remove tile, just toggle pin
-        } else {
-          ref.read(transfersProvider.notifier).delete(item.id);
-          return true;
-        }
-      },
-      child: Card(
-        color: isSelected
-            ? AppColors.tealPrimary.withOpacity(0.12)
-            : (isDark ? AppColors.slate800 : Colors.white),
-        margin: const EdgeInsets.only(bottom: 8),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onLongPress: () {
-            setState(() {
-              _isSelectionMode = true;
-              _selectedItemIds.add(item.id);
-            });
-          },
-          onTap: () {
-            if (_isSelectionMode) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Dismissible(
+        key: Key(item.id),
+        direction: DismissDirection.horizontal,
+        background: Container(
+          alignment: Alignment.centerLeft,
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          decoration: BoxDecoration(
+            color: p.accent,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Icon(Icons.push_pin_rounded, color: p.onAccent),
+        ),
+        secondaryBackground: Container(
+          alignment: Alignment.centerRight,
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          decoration: BoxDecoration(
+            color: p.dangerBg,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: p.dangerBorder, width: 1),
+          ),
+          child: Icon(Icons.delete_outline_rounded, color: p.dangerText),
+        ),
+        confirmDismiss: (direction) async {
+          if (direction == DismissDirection.startToEnd) {
+            ref.read(transfersProvider.notifier).togglePin(item.id);
+            return false;
+          } else {
+            ref.read(transfersProvider.notifier).delete(item.id);
+            return true;
+          }
+        },
+        child: Card(
+          color: isSelected ? p.accentSelectedBg : p.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(
+              color: isSelected ? p.accent : p.border,
+              width: isSelected ? 1.5 : 1,
+            ),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onLongPress: () {
               setState(() {
-                if (isSelected) {
-                  _selectedItemIds.remove(item.id);
-                  if (_selectedItemIds.isEmpty) _isSelectionMode = false;
-                } else {
-                  _selectedItemIds.add(item.id);
-                }
+                _isSelectionMode = true;
+                _selectedItemIds.add(item.id);
               });
-            }
-          },
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (_isSelectionMode)
-                  Checkbox(
-                    value: isSelected,
-                    onChanged: (val) {
-                      setState(() {
-                        if (val == true) {
-                          _selectedItemIds.add(item.id);
-                        } else {
-                          _selectedItemIds.remove(item.id);
-                        }
-                      });
-                    },
-                  )
-                else
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: item.direction == TransferDirection.incoming
-                          ? AppColors.tealPrimary.withOpacity(0.12)
-                          : AppColors.blueSecondary.withOpacity(0.12),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      item.kind == TransferKind.photo
-                          ? Icons.image_rounded
-                          : (item.kind == TransferKind.file
-                              ? Icons.description_rounded
-                              : (item.kind == TransferKind.link
-                                  ? Icons.link_rounded
-                                  : Icons.text_snippet_rounded)),
-                      color: item.direction == TransferDirection.incoming
-                          ? AppColors.tealPrimary
-                          : AppColors.blueSecondary,
-                      size: 20,
-                    ),
-                  ),
-
-                const SizedBox(width: 12),
-
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            item.direction.label,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: item.direction == TransferDirection.incoming
-                                  ? AppColors.tealPrimary
-                                  : AppColors.blueSecondary,
-                            ),
-                          ),
-                          TransferStatusChip(status: item.status),
-                        ],
+            },
+            onTap: () {
+              if (_isSelectionMode) {
+                setState(() {
+                  if (isSelected) {
+                    _selectedItemIds.remove(item.id);
+                    if (_selectedItemIds.isEmpty) _isSelectionMode = false;
+                  } else {
+                    _selectedItemIds.add(item.id);
+                  }
+                });
+              }
+            },
+            child: Padding(
+              padding: const EdgeInsets.all(13),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (_isSelectionMode)
+                    Checkbox(
+                      value: isSelected,
+                      onChanged: (val) {
+                        setState(() {
+                          if (val == true) {
+                            _selectedItemIds.add(item.id);
+                          } else {
+                            _selectedItemIds.remove(item.id);
+                            if (_selectedItemIds.isEmpty) _isSelectionMode = false;
+                          }
+                        });
+                      },
+                    )
+                  else
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: p.tile,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: p.border, width: 1),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        item.textBody ?? item.fileName ?? "Transfer",
-                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                      child: Icon(
+                        item.kind == TransferKind.photo
+                            ? Icons.image_outlined
+                            : (item.kind == TransferKind.file
+                                ? Icons.description_outlined
+                                : (item.kind == TransferKind.link
+                                    ? Icons.link_rounded
+                                    : Icons.text_snippet_outlined)),
+                        color: (item.kind == TransferKind.link || isIncoming)
+                            ? p.accent
+                            : p.textSecondary,
+                        size: 20,
                       ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Text(
-                            DateFormat('HH:mm').format(item.createdAt),
-                            style: const TextStyle(fontSize: 11, color: AppColors.slate600),
-                          ),
-                          if (item.fileSize != null) ...[
-                            const SizedBox(width: 8),
-                            Text(
-                              "• ${_formatBytes(item.fileSize!)}",
-                              style: const TextStyle(fontSize: 11, color: AppColors.slate600),
+                    ),
+
+                  const SizedBox(width: 12),
+
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  item.direction.label,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: isIncoming ? p.accent : p.textSecondary,
+                                  ),
+                                ),
+                                if (item.pinned) ...[
+                                  const SizedBox(width: 6),
+                                  Icon(Icons.push_pin_rounded, size: 13, color: p.accent),
+                                ],
+                              ],
                             ),
+                            TransferStatusChip(status: item.status, compact: true),
                           ],
-                          const Spacer(),
-                          if (item.textBody != null)
-                            InkWell(
-                              onTap: () {
-                                Clipboard.setData(ClipboardData(text: item.textBody!));
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text("Teks berhasil disalin ke papan klip")),
-                                );
-                              },
-                              child: const Padding(
-                                padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                child: Row(
-                                  children: [
-                                    Icon(Icons.copy_rounded, size: 12, color: AppColors.tealPrimary),
-                                    SizedBox(width: 4),
-                                    Text("Salin", style: TextStyle(fontSize: 11, color: AppColors.tealPrimary, fontWeight: FontWeight.bold)),
-                                  ],
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          item.textBody ?? item.fileName ?? "Transfer",
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: p.text,
+                            fontFamily: item.fileName != null ? 'monospace' : null,
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Text(
+                              _formatTimestamp(item.createdAt, includeDate: showFullDate),
+                              style: TextStyle(fontSize: 11, color: p.textMuted),
+                            ),
+                            if (item.fileSize != null) ...[
+                              const SizedBox(width: 8),
+                              Text(
+                                "• ${_formatBytes(item.fileSize!)}",
+                                style: TextStyle(fontSize: 11, color: p.textMuted),
+                              ),
+                            ],
+                            const Spacer(),
+                            if (item.textBody != null)
+                              InkWell(
+                                onTap: () {
+                                  Clipboard.setData(ClipboardData(text: item.textBody!));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text("Teks berhasil disalin ke papan klip")),
+                                  );
+                                },
+                                borderRadius: BorderRadius.circular(8),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: p.control,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: p.controlBorder, width: 1),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(Icons.copy_rounded, size: 12, color: p.textSecondary),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        "Salin",
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: p.textSecondary,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
-                        ],
-                      ),
-                    ],
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -440,23 +523,32 @@ class _RiwayatScreenState extends ConsumerState<RiwayatScreen> {
     );
   }
 
-  Widget _buildEmptyState(bool isDark) {
+  Widget _buildEmptyState(SyncBoardPalette p) {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.history_toggle_off_rounded, size: 64, color: AppColors.slate400),
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                color: p.surface,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: p.border, width: 1),
+              ),
+              child: Icon(Icons.history_toggle_off_rounded, size: 30, color: p.iconMuted),
+            ),
             const SizedBox(height: 16),
-            const Text(
+            Text(
               "Belum ada riwayat transfer",
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: p.text),
             ),
             const SizedBox(height: 6),
             Text(
               "Semua teks, foto, dan berkas yang ditransfer akan tercatat di sini.",
-              style: TextStyle(fontSize: 13, color: isDark ? AppColors.slate400 : AppColors.slate600),
+              style: TextStyle(fontSize: 12, color: p.textMuted),
               textAlign: TextAlign.center,
             ),
           ],
@@ -466,6 +558,8 @@ class _RiwayatScreenState extends ConsumerState<RiwayatScreen> {
   }
 
   void _confirmClearAll(BuildContext context) {
+    final p = context.palette;
+
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -474,12 +568,16 @@ class _RiwayatScreenState extends ConsumerState<RiwayatScreen> {
           "Menghapus riwayat hanya berlaku di perangkat ini; berkas yang tersimpan tetap ada di penyimpanan.",
         ),
         actions: [
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.pop(ctx),
             child: const Text("Batal"),
           ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.statusFailed),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              backgroundColor: p.dangerBg,
+              foregroundColor: p.dangerText,
+              side: BorderSide(color: p.dangerBorder, width: 1),
+            ),
             onPressed: () {
               ref.read(transfersProvider.notifier).clearAll();
               Navigator.pop(ctx);
@@ -489,6 +587,18 @@ class _RiwayatScreenState extends ConsumerState<RiwayatScreen> {
         ],
       ),
     );
+  }
+
+  String _formatTimestamp(DateTime dt, {required bool includeDate}) {
+    final timeStr = DateFormat('HH:mm').format(dt);
+    if (!includeDate) return timeStr;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterday = today.subtract(const Duration(days: 1));
+    final itemDate = DateTime(dt.year, dt.month, dt.day);
+    if (itemDate == today) return "Hari Ini, $timeStr";
+    if (itemDate == yesterday) return "Kemarin, $timeStr";
+    return "${DateFormat('d MMM yyyy', 'id_ID').format(dt)}, $timeStr";
   }
 
   String _formatBytes(int bytes) {

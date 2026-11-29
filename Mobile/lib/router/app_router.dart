@@ -6,6 +6,7 @@ import '../features/pengaturan/pengaturan_screen.dart';
 import '../features/perangkat/perangkat_screen.dart';
 import '../features/riwayat/riwayat_screen.dart';
 import '../shared/theme/app_theme.dart';
+import '../shared/widgets/desktop_send_icon.dart';
 
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 final GlobalKey<NavigatorState> _shellNavigatorKey = GlobalKey<NavigatorState>();
@@ -88,34 +89,41 @@ class ScaffoldWithNavBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final selectedIndex = _calculateSelectedIndex(context);
+    final p = context.palette;
 
     return Scaffold(
       body: child,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: selectedIndex,
-        onDestinationSelected: (idx) => _onItemTapped(idx, context),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.send_outlined),
-            selectedIcon: Icon(Icons.send_rounded),
-            label: 'Kirim',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.history_outlined),
-            selectedIcon: Icon(Icons.history_rounded),
-            label: 'Riwayat',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.laptop_mac_outlined),
-            selectedIcon: Icon(Icons.laptop_mac_rounded),
-            label: 'Perangkat',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings_rounded),
-            label: 'Pengaturan',
-          ),
-        ],
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          color: p.bgApp,
+          border: Border(top: BorderSide(color: p.divider, width: 1)),
+        ),
+        child: NavigationBar(
+          selectedIndex: selectedIndex,
+          onDestinationSelected: (idx) => _onItemTapped(idx, context),
+          destinations: const [
+            NavigationDestination(
+              icon: DesktopSendIcon(strokeWidth: 1.9),
+              selectedIcon: DesktopSendIcon(strokeWidth: 2.2),
+              label: 'Kirim',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.history_outlined),
+              selectedIcon: Icon(Icons.history_rounded),
+              label: 'Riwayat',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.laptop_mac_outlined),
+              selectedIcon: Icon(Icons.laptop_mac_rounded),
+              label: 'Perangkat',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.settings_outlined),
+              selectedIcon: Icon(Icons.settings_rounded),
+              label: 'Pengaturan',
+            ),
+          ],
+        ),
       ),
     );
   }
