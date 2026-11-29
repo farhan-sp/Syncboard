@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
@@ -74,29 +73,35 @@ class _ShareConfirmationDialogState extends ConsumerState<ShareConfirmationDialo
 
   @override
   Widget build(BuildContext context) {
+    final pal = context.palette;
     final trustedDevices = ref.watch(trustedDevicesProvider);
     final activeDevice = ref.watch(activeDeviceProvider);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final targetDevice = _selectedDevice ?? activeDevice;
 
     return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      backgroundColor: pal.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: pal.border, width: 1),
+      ),
       title: Row(
         children: [
           Container(
-            padding: const EdgeInsets.all(8),
+            width: 40,
+            height: 40,
             decoration: BoxDecoration(
-              color: AppColors.tealPrimary.withOpacity(0.12),
-              shape: BoxShape.circle,
+              color: pal.tile,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: pal.border, width: 1),
             ),
-            child: const Icon(Icons.share_rounded, color: AppColors.tealPrimary, size: 22),
+            child: Icon(Icons.share_rounded, color: pal.accent, size: 20),
           ),
-          const SizedBox(width: 10),
-          const Expanded(
+          const SizedBox(width: 12),
+          Expanded(
             child: Text(
               "Kirim Konten Berbagi",
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: pal.text),
             ),
           ),
         ],
@@ -106,9 +111,9 @@ class _ShareConfirmationDialogState extends ConsumerState<ShareConfirmationDialo
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               "Konten yang akan dikirim:",
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.slate600),
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: pal.textMuted),
             ),
             const SizedBox(height: 8),
 
@@ -117,18 +122,19 @@ class _ShareConfirmationDialogState extends ConsumerState<ShareConfirmationDialo
               width: double.infinity,
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: isDark ? AppColors.slate800 : AppColors.slate100,
+                color: pal.surfaceInset,
                 borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: pal.border, width: 1),
               ),
-              child: _buildContentPreview(),
+              child: _buildContentPreview(pal),
             ),
 
             const SizedBox(height: 16),
 
             // Target Device Selector
-            const Text(
+            Text(
               "Pilih Desktop Tujuan:",
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.slate600),
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: pal.textMuted),
             ),
             const SizedBox(height: 8),
 
@@ -136,12 +142,13 @@ class _ShareConfirmationDialogState extends ConsumerState<ShareConfirmationDialo
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: AppColors.statusWaiting.withOpacity(0.15),
-                  borderRadius: BorderRadius.circular(10),
+                  color: pal.surfaceInset,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: pal.border, width: 1),
                 ),
-                child: const Text(
+                child: Text(
                   "Belum ada desktop terpasang. Silakan buka aplikasi dan pasangkan perangkat terlebih dahulu.",
-                  style: TextStyle(fontSize: 12, color: AppColors.statusWaiting),
+                  style: TextStyle(fontSize: 12, color: pal.textMuted),
                 ),
               )
             else
@@ -149,15 +156,28 @@ class _ShareConfirmationDialogState extends ConsumerState<ShareConfirmationDialo
                 value: targetDevice != null && trustedDevices.any((d) => d.deviceId == targetDevice.deviceId)
                     ? trustedDevices.firstWhere((d) => d.deviceId == targetDevice.deviceId)
                     : (trustedDevices.isNotEmpty ? trustedDevices.first : null),
+                dropdownColor: pal.surface,
                 decoration: InputDecoration(
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  filled: true,
+                  fillColor: pal.surfaceInset,
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: pal.border),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: pal.accent, width: 1.5),
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   isDense: true,
                 ),
                 items: trustedDevices.map((dev) {
                   return DropdownMenuItem<DeviceItem>(
                     value: dev,
-                    child: Text("${dev.name} (${dev.lastHost})", style: const TextStyle(fontSize: 13)),
+                    child: Text(
+                      "${dev.name} (${dev.lastHost})",
+                      style: TextStyle(fontSize: 13, color: pal.text),
+                    ),
                   );
                 }).toList(),
                 onChanged: (dev) => setState(() => _selectedDevice = dev),
@@ -166,21 +186,22 @@ class _ShareConfirmationDialogState extends ConsumerState<ShareConfirmationDialo
         ),
       ),
       actions: [
-        TextButton(
+        OutlinedButton(
           onPressed: _isSending ? null : () => Navigator.pop(context),
           child: const Text("Batal"),
         ),
         FilledButton(
           style: FilledButton.styleFrom(
-            backgroundColor: AppColors.tealPrimary,
+            backgroundColor: pal.accent,
+            foregroundColor: pal.onAccent,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           ),
           onPressed: (_isSending || targetDevice == null) ? null : _handleConfirmSend,
           child: _isSending
-              ? const SizedBox(
+              ? SizedBox(
                   width: 18,
                   height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  child: CircularProgressIndicator(strokeWidth: 2, color: pal.onAccent),
                 )
               : const Text("Kirim ke Desktop"),
         ),
@@ -188,7 +209,7 @@ class _ShareConfirmationDialogState extends ConsumerState<ShareConfirmationDialo
     );
   }
 
-  Widget _buildContentPreview() {
+  Widget _buildContentPreview(SyncBoardPalette pal) {
     switch (widget.content.type) {
       case SharedContentType.text:
       case SharedContentType.link:
@@ -198,7 +219,7 @@ class _ShareConfirmationDialogState extends ConsumerState<ShareConfirmationDialo
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 13,
-            color: widget.content.type == SharedContentType.link ? AppColors.blueSecondary : null,
+            color: widget.content.type == SharedContentType.link ? pal.accent : pal.text,
           ),
         );
 
@@ -210,10 +231,10 @@ class _ShareConfirmationDialogState extends ConsumerState<ShareConfirmationDialo
           children: [
             Icon(
               widget.content.type == SharedContentType.photo
-                  ? Icons.image_rounded
-                  : Icons.insert_drive_file_rounded,
-              color: AppColors.tealPrimary,
-              size: 28,
+                  ? Icons.image_outlined
+                  : Icons.description_outlined,
+              color: pal.accent,
+              size: 26,
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -222,13 +243,18 @@ class _ShareConfirmationDialogState extends ConsumerState<ShareConfirmationDialo
                 children: [
                   Text(
                     p.basename(firstFile.path),
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: 'monospace',
+                      color: pal.text,
+                    ),
                     overflow: TextOverflow.ellipsis,
                   ),
                   if (count > 1)
                     Text(
                       "+ ${count - 1} berkas lainnya",
-                      style: const TextStyle(fontSize: 11, color: AppColors.slate600),
+                      style: TextStyle(fontSize: 11, color: pal.textMuted),
                     ),
                 ],
               ),

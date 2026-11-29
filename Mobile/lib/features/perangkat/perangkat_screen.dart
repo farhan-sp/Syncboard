@@ -11,19 +11,22 @@ class PerangkatScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
     final trustedDevices = ref.watch(trustedDevicesProvider);
     final activeDevice = ref.watch(activeDeviceProvider);
     final connectionStatus = ref.watch(connectionStatusProvider);
     final connectionManager = ref.watch(connectionManagerProvider);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    final isConnected = connectionStatus == ConnectionStatus.connected;
 
     return Scaffold(
+      backgroundColor: p.chatBg,
       appBar: AppBar(
         title: const Text("Perangkat"),
         actions: [
           IconButton(
             tooltip: "Pengaturan",
-            icon: const Icon(Icons.settings_outlined),
+            icon: Icon(Icons.settings_outlined, color: p.textSecondary),
             onPressed: () => context.go('/pengaturan'),
           ),
         ],
@@ -31,47 +34,49 @@ class PerangkatScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          // "Pasangkan Perangkat Baru" Button
+          // "Pasangkan Perangkat Baru" Button matching Desktop CTA
           FilledButton.icon(
             style: FilledButton.styleFrom(
-              backgroundColor: AppColors.tealPrimary,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(vertical: 16),
+              backgroundColor: p.accent,
+              foregroundColor: p.onAccent,
+              padding: const EdgeInsets.symmetric(vertical: 15),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             ),
-            icon: const Icon(Icons.qr_code_scanner_rounded, size: 22),
+            icon: const Icon(Icons.qr_code_scanner_rounded, size: 20),
             label: const Text(
               "Pasangkan Perangkat Baru",
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
             ),
             onPressed: () => context.push('/pasangkan'),
           ),
 
-          const SizedBox(height: 24),
+          const SizedBox(height: 22),
 
           // Header: Perangkat Tepercaya
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                "Perangkat Tepercaya (${trustedDevices.length})",
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                "Daftar Perangkat Tepercaya (${trustedDevices.length})",
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: p.text),
               ),
               if (activeDevice != null)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
-                    color: connectionStatus == ConnectionStatus.connected
-                        ? AppColors.statusDone.withOpacity(0.12)
-                        : AppColors.statusWaiting.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(8),
+                    color: isConnected ? p.accentTintBg : p.badgeBg,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: isConnected ? p.accentTintBg : p.badgeBorder,
+                      width: 1,
+                    ),
                   ),
                   child: Text(
-                    connectionStatus == ConnectionStatus.connected ? "1 Terhubung" : connectionStatus.label,
+                    isConnected ? "1 Terhubung" : connectionStatus.label,
                     style: TextStyle(
                       fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: connectionStatus == ConnectionStatus.connected ? AppColors.statusDone : AppColors.statusWaiting,
+                      fontWeight: FontWeight.w600,
+                      color: isConnected ? p.accentTintText : p.textMuted,
                     ),
                   ),
                 ),
@@ -86,16 +91,25 @@ class PerangkatScreen extends ConsumerWidget {
                 padding: const EdgeInsets.all(24),
                 child: Column(
                   children: [
-                    Icon(Icons.devices_other_rounded, size: 48, color: AppColors.slate400),
-                    const SizedBox(height: 12),
-                    const Text(
+                    Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        color: p.tile,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: p.border, width: 1),
+                      ),
+                      child: Icon(Icons.devices_other_rounded, size: 28, color: p.iconMuted),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
                       "Belum ada perangkat desktop terpasang",
-                      style: TextStyle(fontWeight: FontWeight.bold),
+                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: p.text),
                     ),
                     const SizedBox(height: 4),
                     Text(
                       "Tekan tombol di atas untuk memindai kode QR dari aplikasi desktop SyncBoard.",
-                      style: TextStyle(fontSize: 12, color: isDark ? AppColors.slate400 : AppColors.slate600),
+                      style: TextStyle(fontSize: 12, color: p.textMuted),
                       textAlign: TextAlign.center,
                     ),
                   ],
@@ -109,7 +123,7 @@ class PerangkatScreen extends ConsumerWidget {
                 padding: const EdgeInsets.only(bottom: 12),
                 child: DeviceCard(
                   device: device.copyWith(
-                    isActive: isCurrentDevice && connectionStatus == ConnectionStatus.connected,
+                    isActive: isCurrentDevice && isConnected,
                   ),
                   onRename: () => _showRenameDialog(context, ref, device),
                   onDisconnect: () async {
@@ -133,41 +147,81 @@ class PerangkatScreen extends ConsumerWidget {
 
           const SizedBox(height: 16),
 
-          // Connection Troubleshooting Tile
+          // Connection Troubleshooting Card matching Desktop Perangkat.tsx
           Card(
-            color: isDark ? AppColors.slate800 : Colors.white,
-            child: ExpansionTile(
-              leading: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: AppColors.blueSecondary.withOpacity(0.12),
-                  shape: BoxShape.circle,
+            child: Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                leading: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: p.tile,
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(color: p.border, width: 1),
+                  ),
+                  child: Icon(Icons.help_outline_rounded, color: p.accent, size: 20),
                 ),
-                child: const Icon(Icons.help_outline_rounded, color: AppColors.blueSecondary, size: 20),
+                title: Text(
+                  "Bantuan Pemecahan Masalah Wi-Fi",
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: p.text),
+                ),
+                childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                children: [
+                  _buildTroubleshootItem(
+                    p,
+                    Icons.wifi_rounded,
+                    "1. Jaringan Wi-Fi Sama",
+                    "Ponsel dan desktop harus terhubung ke router Wi-Fi lokal yang sama tanpa isolasi klien (AP isolation).",
+                  ),
+                  const SizedBox(height: 8),
+                  _buildTroubleshootItem(
+                    p,
+                    Icons.security_rounded,
+                    "2. Port & Firewall Desktop",
+                    "Desktop membuka server WSS pada port 48620. Pastikan firewall Windows/Linux mengizinkan akses koneksi masuk.",
+                  ),
+                  const SizedBox(height: 8),
+                  _buildTroubleshootItem(
+                    p,
+                    Icons.vpn_lock_rounded,
+                    "3. Verifikasi Sidik Jari TLS",
+                    "Aplikasi memvalidasi sidik jari SHA-256 sertifikat desktop secara otomatis demi mencegah serangan perantara.",
+                  ),
+                ],
               ),
-              title: const Text(
-                "Panduan Koneksi & Pemecahan Masalah",
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-              ),
-              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTroubleshootItem(
+    SyncBoardPalette p,
+    IconData icon,
+    String title,
+    String desc,
+  ) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: p.surfaceInset,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.border, width: 1),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: p.accent),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _buildTroubleshootItem(
-                  Icons.wifi_rounded,
-                  "Jaringan Wi-Fi Sama",
-                  "Ponsel dan desktop harus terhubung ke router Wi-Fi lokal yang sama tanpa isolasi klien (AP isolation).",
-                ),
-                const SizedBox(height: 8),
-                _buildTroubleshootItem(
-                  Icons.security_rounded,
-                  "Port & Firewall Desktop",
-                  "Desktop membuka server WSS pada port 48620. Pastikan firewall Windows/Linux mengizinkan akses koneksi masuk.",
-                ),
-                const SizedBox(height: 8),
-                _buildTroubleshootItem(
-                  Icons.vpn_lock_rounded,
-                  "Verifikasi Sidik Jari TLS",
-                  "Aplikasi memvalidasi sidik jari SHA-256 sertifikat desktop secara otomatis demi mencegah serangan perantara (Man-in-the-Middle).",
-                ),
+                Text(title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.text)),
+                const SizedBox(height: 2),
+                Text(desc, style: TextStyle(fontSize: 12, color: p.textMuted, height: 1.35)),
               ],
             ),
           ),
@@ -176,27 +230,10 @@ class PerangkatScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildTroubleshootItem(IconData icon, String title, String desc) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, size: 18, color: AppColors.tealPrimary),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-              Text(desc, style: const TextStyle(fontSize: 12, color: AppColors.slate600)),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
   void _showRenameDialog(BuildContext context, WidgetRef ref, DeviceItem device) {
+    final p = context.palette;
     final controller = TextEditingController(text: device.name);
+
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -204,13 +241,24 @@ class PerangkatScreen extends ConsumerWidget {
         content: TextField(
           controller: controller,
           autofocus: true,
-          decoration: const InputDecoration(
+          style: TextStyle(color: p.text),
+          decoration: InputDecoration(
             labelText: "Nama Perangkat",
-            border: OutlineInputBorder(),
+            labelStyle: TextStyle(color: p.textMuted),
+            filled: true,
+            fillColor: p.surfaceInset,
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: p.border),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: p.accent, width: 1.5),
+            ),
           ),
         ),
         actions: [
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.pop(ctx),
             child: const Text("Batal"),
           ),
@@ -233,6 +281,8 @@ class PerangkatScreen extends ConsumerWidget {
   }
 
   void _confirmUnpair(BuildContext context, WidgetRef ref, DeviceItem device) {
+    final p = context.palette;
+
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -241,12 +291,16 @@ class PerangkatScreen extends ConsumerWidget {
           "Kunci enkripsi aman dan status kepercayaan untuk '${device.name}' akan dihapus secara permanen dari penyimpanan aman perangkat ini.",
         ),
         actions: [
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.pop(ctx),
             child: const Text("Batal"),
           ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.statusFailed),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              backgroundColor: p.dangerBg,
+              foregroundColor: p.dangerText,
+              side: BorderSide(color: p.dangerBorder, width: 1),
+            ),
             onPressed: () async {
               await ref.read(connectionManagerProvider).unpairDevice(device.deviceId);
               ref.read(trustedDevicesProvider.notifier).unpair(device.deviceId);

@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../connection/connection_provider.dart';
 import '../db/database_service.dart';
 import '../db/models.dart';
@@ -8,6 +10,72 @@ import '../db/settings_provider.dart';
 import 'file_transfer_manager.dart';
 import 'retention_cleanup_service.dart';
 import 'text_transfer_manager.dart';
+
+/// Persists pin timestamps (`transferId -> pinnedAtMs`) so newly pinned items
+/// always sort to the very top without modifying the SQLite schema.
+final pinnedOrderProvider =
+    StateNotifierProvider<PinnedOrderNotifier, Map<String, int>>((ref) {
+  final notifier = PinnedOrderNotifier();
+  notifier.load();
+  return notifier;
+});
+
+class PinnedOrderNotifier extends StateNotifier<Map<String, int>> {
+  static const String _prefsKey = 'riwayat_pinned_order';
+
+  PinnedOrderNotifier() : super(const {});
+
+  Future<void> load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_prefsKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        final mapped = <String, int>{};
+        for (final entry in decoded.entries) {
+          if (entry.key is String && entry.value is num) {
+            mapped[entry.key as String] = (entry.value as num).toInt();
+          }
+        }
+        state = mapped;
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setPinned(String id, bool pinned) async {
+    final next = Map<String, int>.from(state);
+    if (pinned) {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final maxExisting = next.values.fold<int>(0, (m, v) => v > m ? v : m);
+      next[id] = nowMs > maxExisting ? nowMs : maxExisting + 1;
+    } else {
+      next.remove(id);
+    }
+    state = next;
+    await _persist(next);
+  }
+
+  Future<void> remove(String id) async {
+    if (!state.containsKey(id)) return;
+    final next = Map<String, int>.from(state)..remove(id);
+    state = next;
+    await _persist(next);
+  }
+
+  Future<void> clear() async {
+    if (state.isEmpty) return;
+    state = const {};
+    await _persist(const {});
+  }
+
+  Future<void> _persist(Map<String, int> map) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefsKey, jsonEncode(map));
+    } catch (_) {}
+  }
+}
 
 final fileTransferManagerProvider = Provider<FileTransferManager>((ref) {
   final connectionManager = ref.watch(connectionManagerProvider);
@@ -71,6 +139,15 @@ final StateNotifierProvider<TransfersNotifier, List<TransferItem>> transfersProv
     textManager: textManager,
     fileManager: fileManager,
     getSettings: () => ref.read(settingsProvider),
+    onPinOrderChanged: (id, pinned) {
+      ref.read(pinnedOrderProvider.notifier).setPinned(id, pinned);
+    },
+    onItemRemoved: (id) {
+      ref.read(pinnedOrderProvider.notifier).remove(id);
+    },
+    onAllCleared: () {
+      ref.read(pinnedOrderProvider.notifier).clear();
+    },
   );
 
   notifier.loadInitialTransfers();
@@ -82,6 +159,9 @@ class TransfersNotifier extends StateNotifier<List<TransferItem>> {
   final TextTransferManager textManager;
   final FileTransferManager fileManager;
   final SettingsData Function() getSettings;
+  final void Function(String id, bool pinned)? onPinOrderChanged;
+  final void Function(String id)? onItemRemoved;
+  final void Function()? onAllCleared;
 
   late final StreamSubscription<TransferItem> _incomingTextSub;
   late final StreamSubscription<TransferItem> _transferUpdateSub;
@@ -91,6 +171,9 @@ class TransfersNotifier extends StateNotifier<List<TransferItem>> {
     required this.textManager,
     required this.fileManager,
     required this.getSettings,
+    this.onPinOrderChanged,
+    this.onItemRemoved,
+    this.onAllCleared,
   }) : super([]) {
     // 1. Listen to incoming text stream
     _incomingTextSub = textManager.incomingTextStream.listen((incomingItem) {
@@ -173,6 +256,7 @@ class TransfersNotifier extends StateNotifier<List<TransferItem>> {
   Future<void> togglePin(String id) async {
     final current = state.firstWhere((t) => t.id == id);
     final newPinned = !current.pinned;
+    onPinOrderChanged?.call(id, newPinned);
     await dbService.setTransferPinned(id, newPinned);
 
     state = [
@@ -182,11 +266,13 @@ class TransfersNotifier extends StateNotifier<List<TransferItem>> {
   }
 
   Future<void> delete(String id) async {
+    onItemRemoved?.call(id);
     await dbService.deleteTransfer(id);
     state = state.where((item) => item.id != id).toList();
   }
 
   Future<void> clearAll() async {
+    onAllCleared?.call();
     await dbService.clearAllTransfers();
     state = [];
   }

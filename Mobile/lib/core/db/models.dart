@@ -161,6 +161,7 @@ class SettingsData {
   final bool requireFileConfirmation;
   final ThemeModeOption themeMode;
   final int defaultPort;
+  final bool autoFloatingBubble;
 
   SettingsData({
     required this.deviceId,
@@ -171,6 +172,7 @@ class SettingsData {
     this.requireFileConfirmation = true,
     this.themeMode = ThemeModeOption.system,
     this.defaultPort = 48620,
+    this.autoFloatingBubble = false,
   });
 
   SettingsData copyWith({
@@ -182,6 +184,7 @@ class SettingsData {
     bool? requireFileConfirmation,
     ThemeModeOption? themeMode,
     int? defaultPort,
+    bool? autoFloatingBubble,
   }) {
     return SettingsData(
       deviceId: deviceId ?? this.deviceId,
@@ -194,6 +197,7 @@ class SettingsData {
           requireFileConfirmation ?? this.requireFileConfirmation,
       themeMode: themeMode ?? this.themeMode,
       defaultPort: defaultPort ?? this.defaultPort,
+      autoFloatingBubble: autoFloatingBubble ?? this.autoFloatingBubble,
     );
   }
 }

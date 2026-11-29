@@ -1,8 +1,146 @@
+import 'dart:collection';
 import 'package:flutter/material.dart';
+import '../../core/db/models.dart';
 import '../../core/protocol/protocol_models.dart';
+import '../../core/transfers/file_transfer_manager.dart';
 import '../../shared/theme/app_theme.dart';
 
-class IncomingFileSheet extends StatelessWidget {
+/// Displays the incoming file confirmation pop-up dialog and returns whether
+/// the user accepted (`true`) or rejected (`false`) the file offer.
+Future<bool> showIncomingFileConfirmationDialog({
+  required BuildContext context,
+  required FileOfferMessage offer,
+  required String senderDeviceName,
+  required String saveLocation,
+  VoidCallback? onPickLocation,
+}) async {
+  final p = context.palette;
+  final result = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    useRootNavigator: true,
+    builder: (ctx) => PopScope(
+      canPop: false,
+      child: Dialog(
+        backgroundColor: p.surface,
+        elevation: 8,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(color: p.border, width: 1),
+        ),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: IncomingFileSheet(
+            offer: offer,
+            senderDeviceName: senderDeviceName,
+            saveLocation: saveLocation,
+            onDecision: (accepted) {
+              if (Navigator.of(ctx).canPop()) {
+                Navigator.of(ctx).pop(accepted);
+              }
+            },
+            onPickLocation: onPickLocation ??
+                () {
+                  ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
+                    const SnackBar(
+                      content: Text("Dapat diubah di tab Pengaturan"),
+                    ),
+                  );
+                },
+          ),
+        ),
+      ),
+    ),
+  );
+  return result ?? false;
+}
+
+/// Serializes incoming file offers in a FIFO queue so multiple desktop offers
+/// display cleanly one pop-up at a time without stacking or dropping decisions.
+class IncomingFileOfferCoordinator {
+  final Queue<IncomingFileOfferEvent> _queue = Queue<IncomingFileOfferEvent>();
+  bool _isShowingDialog = false;
+
+  Future<void> enqueue({
+    required IncomingFileOfferEvent event,
+    required SettingsData Function() readSettings,
+    required BuildContext? Function() getNavigatorContext,
+    VoidCallback? onPickLocation,
+  }) async {
+    final settings = readSettings();
+    if (!settings.requireFileConfirmation) {
+      if (!event.decisionCompleter.isCompleted) {
+        event.decisionCompleter.complete(true);
+      }
+      return;
+    }
+
+    _queue.add(event);
+    if (_isShowingDialog) return;
+
+    await _drainQueue(
+      readSettings: readSettings,
+      getNavigatorContext: getNavigatorContext,
+      onPickLocation: onPickLocation,
+    );
+  }
+
+  Future<void> _drainQueue({
+    required SettingsData Function() readSettings,
+    required BuildContext? Function() getNavigatorContext,
+    VoidCallback? onPickLocation,
+  }) async {
+    if (_isShowingDialog) return;
+    _isShowingDialog = true;
+    try {
+      while (_queue.isNotEmpty) {
+        final current = _queue.removeFirst();
+        if (current.decisionCompleter.isCompleted) continue;
+
+        final latestSettings = readSettings();
+        if (!latestSettings.requireFileConfirmation) {
+          current.decisionCompleter.complete(true);
+          continue;
+        }
+
+        var navContext = getNavigatorContext();
+        if (navContext == null || !navContext.mounted) {
+          await WidgetsBinding.instance.endOfFrame;
+          navContext = getNavigatorContext();
+        }
+
+        if (navContext == null || !navContext.mounted) {
+          if (!current.decisionCompleter.isCompleted) {
+            current.decisionCompleter.complete(false);
+          }
+          continue;
+        }
+
+        try {
+          final accepted = await showIncomingFileConfirmationDialog(
+            context: navContext,
+            offer: current.offer,
+            senderDeviceName: current.senderDeviceName,
+            saveLocation: latestSettings.saveFolder,
+            onPickLocation: onPickLocation,
+          );
+          if (!current.decisionCompleter.isCompleted) {
+            current.decisionCompleter.complete(accepted);
+          }
+        } catch (_) {
+          if (!current.decisionCompleter.isCompleted) {
+            current.decisionCompleter.complete(false);
+          }
+        }
+      }
+    } finally {
+      _isShowingDialog = false;
+    }
+  }
+}
+
+class IncomingFileSheet extends StatefulWidget {
   final FileOfferMessage offer;
   final String senderDeviceName;
   final String saveLocation;
@@ -19,13 +157,21 @@ class IncomingFileSheet extends StatelessWidget {
   });
 
   @override
+  State<IncomingFileSheet> createState() => _IncomingFileSheetState();
+}
+
+class _IncomingFileSheetState extends State<IncomingFileSheet> {
+  bool _showSaveHint = false;
+
+  @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final p = context.palette;
+    final offer = widget.offer;
     final isImage = offer.mime.startsWith('image/');
 
-    return SafeArea(
+    return SingleChildScrollView(
       child: Padding(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(22),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -33,26 +179,28 @@ class IncomingFileSheet extends StatelessWidget {
             Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(10),
+                  width: 48,
+                  height: 48,
                   decoration: BoxDecoration(
-                    color: AppColors.tealPrimary.withOpacity(0.12),
-                    shape: BoxShape.circle,
+                    color: p.tile,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: p.border, width: 1),
                   ),
-                  child: const Icon(Icons.download_rounded, color: AppColors.tealPrimary, size: 24),
+                  child: Icon(Icons.download_rounded, color: p.accent, size: 24),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 14),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        "$senderDeviceName ingin mengirim berkas",
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        "Konfirmasi File Masuk",
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: p.text),
                       ),
                       const SizedBox(height: 2),
-                      const Text(
-                        "Konfirmasi penerimaan berkas masuk",
-                        style: TextStyle(fontSize: 12, color: AppColors.slate600),
+                      Text(
+                        "Dari ${widget.senderDeviceName}",
+                        style: TextStyle(fontSize: 12, color: p.textMuted),
                       ),
                     ],
                   ),
@@ -61,19 +209,29 @@ class IncomingFileSheet extends StatelessWidget {
             ),
             const SizedBox(height: 18),
 
-            // File Info Card
+            // File Info Card (inset surface matching Desktop App.tsx)
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: isDark ? AppColors.slate800 : AppColors.slate100,
+                color: p.surfaceInset,
                 borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: p.border, width: 1),
               ),
               child: Row(
                 children: [
-                  Icon(
-                    isImage ? Icons.image_rounded : Icons.insert_drive_file_rounded,
-                    color: AppColors.tealPrimary,
-                    size: 36,
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: p.tile,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: p.border, width: 1),
+                    ),
+                    child: Icon(
+                      isImage ? Icons.image_outlined : Icons.description_outlined,
+                      color: p.accent,
+                      size: 22,
+                    ),
                   ),
                   const SizedBox(width: 14),
                   Expanded(
@@ -82,14 +240,19 @@ class IncomingFileSheet extends StatelessWidget {
                       children: [
                         Text(
                           offer.name,
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: 'monospace',
+                            color: p.text,
+                          ),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
                         const SizedBox(height: 4),
                         Text(
                           "${_formatBytes(offer.size)} • ${offer.mime}",
-                          style: const TextStyle(fontSize: 12, color: AppColors.slate600),
+                          style: TextStyle(fontSize: 12, color: p.textMuted),
                         ),
                       ],
                     ),
@@ -108,13 +271,24 @@ class IncomingFileSheet extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text("Lokasi Penyimpanan:", style: TextStyle(fontSize: 11, color: AppColors.slate600)),
-                      Text(saveLocation, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+                      Text("Lokasi Penyimpanan:", style: TextStyle(fontSize: 11, color: p.textMuted)),
+                      Text(widget.saveLocation, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: p.text)),
+                      if (_showSaveHint)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            "Folder unduhan dapat diubah di tab Pengaturan.",
+                            style: TextStyle(fontSize: 11, color: p.accent),
+                          ),
+                        ),
                     ],
                   ),
                 ),
                 TextButton(
-                  onPressed: onPickLocation,
+                  onPressed: () {
+                    setState(() => _showSaveHint = true);
+                    widget.onPickLocation();
+                  },
                   child: const Text("Ubah", style: TextStyle(fontSize: 12)),
                 ),
               ],
@@ -122,31 +296,33 @@ class IncomingFileSheet extends StatelessWidget {
 
             const SizedBox(height: 20),
 
-            // Decision Buttons: Tolak vs Terima
+            // Decision Buttons: Tolak (danger) vs Terima (accent) matching Desktop
             Row(
               children: [
                 Expanded(
                   child: OutlinedButton(
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.statusFailed,
-                      side: const BorderSide(color: AppColors.statusFailed),
+                      backgroundColor: p.dangerBg,
+                      foregroundColor: p.dangerText,
+                      side: BorderSide(color: p.dangerBorder, width: 1),
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                    onPressed: () => onDecision(false),
-                    child: const Text("Tolak"),
+                    onPressed: () => widget.onDecision(false),
+                    child: const Text("Tolak", style: TextStyle(fontWeight: FontWeight.w600)),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: FilledButton(
                     style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.tealPrimary,
+                      backgroundColor: p.accent,
+                      foregroundColor: p.onAccent,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                    onPressed: () => onDecision(true),
-                    child: const Text("Terima"),
+                    onPressed: () => widget.onDecision(true),
+                    child: const Text("Terima", style: TextStyle(fontWeight: FontWeight.w700)),
                   ),
                 ),
               ],

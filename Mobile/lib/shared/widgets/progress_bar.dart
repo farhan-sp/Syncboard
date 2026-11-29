@@ -4,15 +4,20 @@ import '../theme/app_theme.dart';
 class SyncProgressBar extends StatelessWidget {
   final double progress; // 0.0 to 1.0
   final String? label;
+  final bool onNeutralFill;
 
   const SyncProgressBar({
     super.key,
     required this.progress,
     this.label,
+    this.onNeutralFill = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
+    final clamped = progress.clamp(0.0, 1.0);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -23,27 +28,32 @@ class SyncProgressBar extends StatelessWidget {
             children: [
               Text(
                 label!,
-                style: const TextStyle(fontSize: 11, color: AppColors.slate600),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: onNeutralFill ? p.neutralFillText.withOpacity(0.75) : p.textMuted,
+                ),
               ),
               Text(
-                "${(progress * 100).toInt()}%",
-                style: const TextStyle(
+                "${(clamped * 100).toInt()}%",
+                style: TextStyle(
                   fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.tealPrimary,
+                  fontWeight: FontWeight.w700,
+                  color: p.accent,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 5),
         ],
         ClipRRect(
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(999),
           child: LinearProgressIndicator(
-            value: progress.clamp(0.0, 1.0),
-            minHeight: 6,
-            backgroundColor: AppColors.slate200,
-            valueColor: const AlwaysStoppedAnimation<Color>(AppColors.tealPrimary),
+            value: clamped,
+            minHeight: 5,
+            backgroundColor: onNeutralFill
+                ? Colors.black.withOpacity(0.14)
+                : p.progressTrack,
+            valueColor: AlwaysStoppedAnimation<Color>(p.accent),
           ),
         ),
       ],

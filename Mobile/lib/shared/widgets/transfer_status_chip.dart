@@ -4,50 +4,75 @@ import '../theme/app_theme.dart';
 
 class TransferStatusChip extends StatelessWidget {
   final TransferStatus status;
+  final bool compact;
 
-  const TransferStatusChip({super.key, required this.status});
+  const TransferStatusChip({
+    super.key,
+    required this.status,
+    this.compact = true,
+  });
 
   @override
   Widget build(BuildContext context) {
-    Color bg;
-    Color text;
+    final p = context.palette;
 
-    switch (status) {
-      case TransferStatus.done:
-        bg = AppColors.statusDone.withOpacity(0.15);
-        text = AppColors.statusDone;
-        break;
-      case TransferStatus.sending:
-        bg = AppColors.statusSending.withOpacity(0.15);
-        text = AppColors.statusSending;
-        break;
-      case TransferStatus.waiting:
-        bg = AppColors.statusWaiting.withOpacity(0.15);
-        text = AppColors.statusWaiting;
-        break;
-      case TransferStatus.failed:
-        bg = AppColors.statusFailed.withOpacity(0.15);
-        text = AppColors.statusFailed;
-        break;
-      case TransferStatus.cancelled:
-        bg = AppColors.statusCancelled.withOpacity(0.15);
-        text = AppColors.statusCancelled;
-        break;
-    }
+    final (Color bg, Color fg, Color? borderColor, IconData icon) = switch (status) {
+      TransferStatus.waiting => (
+          p.control,
+          p.textMuted,
+          p.controlBorder,
+          Icons.schedule_rounded,
+        ),
+      TransferStatus.sending => (
+          p.accentTintBg,
+          p.accentTintText,
+          p.accentTintBg.withOpacity(0.4),
+          Icons.sync_rounded,
+        ),
+      TransferStatus.done => (
+          p.accentTintBg,
+          p.accentTintText,
+          p.accentTintBg.withOpacity(0.4),
+          Icons.check_circle_outline_rounded,
+        ),
+      TransferStatus.cancelled => (
+          p.control,
+          p.textMuted,
+          p.controlBorder,
+          Icons.cancel_outlined,
+        ),
+      TransferStatus.failed => (
+          p.dangerBg,
+          p.dangerText,
+          p.dangerBorder,
+          Icons.error_outline_rounded,
+        ),
+    };
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 8 : 10,
+        vertical: compact ? 3 : 4,
+      ),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(999),
+        border: borderColor != null ? Border.all(color: borderColor, width: 1) : null,
       ),
-      child: Text(
-        status.label,
-        style: TextStyle(
-          color: text,
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: compact ? 12 : 14, color: fg),
+          const SizedBox(width: 4),
+          Text(
+            status.label,
+            style: TextStyle(
+              color: fg,
+              fontSize: compact ? 11 : 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
       ),
     );
   }

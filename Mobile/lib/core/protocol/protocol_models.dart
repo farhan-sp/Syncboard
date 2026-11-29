@@ -206,10 +206,11 @@ class FileOfferMessage {
         type: json['type'] as String? ?? ProtocolConstants.typeFileOffer,
         id: json['id'] as String,
         name: json['name'] as String,
-        size: json['size'] as int,
+        size: (json['size'] as num).toInt(),
         mime: json['mime'] as String? ?? 'application/octet-stream',
-        sha256: json['sha256'] as String,
-        chunkSize: json['chunkSize'] as int? ?? ProtocolConstants.defaultChunkSize,
+        sha256: json['sha256'] as String? ?? '',
+        chunkSize: (json['chunkSize'] as num?)?.toInt() ??
+            ProtocolConstants.defaultChunkSize,
       );
 
   Map<String, dynamic> toJson() => {

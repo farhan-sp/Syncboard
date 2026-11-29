@@ -25,174 +25,236 @@ class ChatBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     final isOutgoing = transfer.direction == TransferDirection.outgoing;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isDark = p.brightness == Brightness.dark;
 
-    final bubbleBg = isOutgoing
-        ? (isDark ? AppColors.tealContainerDark : AppColors.tealContainerLight)
-        : (isDark ? AppColors.slate800 : Colors.white);
+    final bubbleBg = isOutgoing ? p.neutralFillBg : p.surface;
+    final bubbleTextColor = isOutgoing ? p.neutralFillText : p.text;
+    final dividerColor = isOutgoing
+        ? p.neutralFillText.withOpacity(0.15)
+        : p.divider;
 
-    final bubbleBorder = isOutgoing
-        ? (isDark ? AppColors.tealPrimaryDark : AppColors.tealPrimary.withOpacity(0.3))
-        : (isDark ? AppColors.slate700 : AppColors.slate200);
-
-    return Align(
-      alignment: isOutgoing ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.82,
-        ),
-        decoration: BoxDecoration(
-          color: bubbleBg,
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(16),
-            topRight: const Radius.circular(16),
-            bottomLeft: Radius.circular(isOutgoing ? 16 : 4),
-            bottomRight: Radius.circular(isOutgoing ? 4 : 16),
-          ),
-          border: Border.all(color: bubbleBorder, width: 1),
-        ),
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment:
-              isOutgoing ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Top metadata row
-            Row(
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 14),
+      child: Column(
+        crossAxisAlignment:
+            isOutgoing ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        children: [
+          // Top metadata row (matches Desktop ChatBubble)
+          Padding(
+            padding: const EdgeInsets.only(left: 4, right: 4, bottom: 5),
+            child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  isOutgoing ? "Ke Desktop" : "Dari Desktop",
+                  isOutgoing ? "Ponsel Ini" : "Desktop",
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
-                    color: isDark ? AppColors.slate400 : AppColors.slate600,
+                    color: p.textSecondary,
                   ),
                 ),
                 const SizedBox(width: 8),
-                TransferStatusChip(status: transfer.status),
-              ],
-            ),
-            const SizedBox(height: 8),
-
-            // Content body
-            _buildContent(context, isDark),
-
-            // Streaming Progress Bar
-            if (transfer.status == TransferStatus.sending) ...[
-              const SizedBox(height: 10),
-              SyncProgressBar(
-                progress: transfer.progress,
-                label: "Mengalirkan data...",
-              ),
-            ],
-
-            const SizedBox(height: 8),
-
-            // Bottom Actions & Timestamp
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
                 Text(
                   _formatTime(transfer.createdAt),
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: isDark ? AppColors.slate400 : AppColors.slate600,
-                  ),
+                  style: TextStyle(fontSize: 11, color: p.textMuted),
                 ),
                 const SizedBox(width: 8),
-                _buildActionButtons(context),
+                TransferStatusChip(status: transfer.status, compact: true),
               ],
             ),
-          ],
-        ),
+          ),
+
+          // Bubble Container
+          Container(
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.of(context).size.width * 0.84,
+            ),
+            decoration: BoxDecoration(
+              color: bubbleBg,
+              borderRadius: BorderRadius.circular(16),
+              border: isOutgoing ? null : Border.all(color: p.border, width: 1),
+            ),
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildContent(context, p, isOutgoing, isDark, bubbleTextColor, dividerColor),
+
+                // Streaming Progress Bar
+                if (transfer.status == TransferStatus.sending) ...[
+                  const SizedBox(height: 10),
+                  SyncProgressBar(
+                    progress: transfer.progress,
+                    label: "Mengalirkan data...",
+                    onNeutralFill: isOutgoing,
+                  ),
+                ],
+
+                // Actions footer
+                if (_hasActions) ...[
+                  const SizedBox(height: 10),
+                  Container(height: 1, color: dividerColor),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: _buildActionButtons(context, p, isOutgoing),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildContent(BuildContext context, bool isDark) {
+  bool get _hasActions {
+    if (transfer.textBody != null) return true;
+    if ((transfer.kind == TransferKind.file || transfer.kind == TransferKind.photo) &&
+        transfer.status == TransferStatus.done &&
+        (onOpenFile != null || onSaveFile != null)) {
+      return true;
+    }
+    if ((transfer.status == TransferStatus.failed ||
+            transfer.status == TransferStatus.cancelled) &&
+        onRetry != null) {
+      return true;
+    }
+    if ((transfer.status == TransferStatus.waiting ||
+            transfer.status == TransferStatus.sending) &&
+        onCancel != null) {
+      return true;
+    }
+    return false;
+  }
+
+  Widget _buildContent(
+    BuildContext context,
+    SyncBoardPalette p,
+    bool isOutgoing,
+    bool isDark,
+    Color bubbleTextColor,
+    Color dividerColor,
+  ) {
     switch (transfer.kind) {
       case TransferKind.text:
       case TransferKind.link:
-        return SelectableText(
-          transfer.textBody ?? '',
-          style: TextStyle(
-            fontSize: 15,
-            color: transfer.kind == TransferKind.link
-                ? AppColors.blueSecondary
-                : (isDark ? AppColors.slate50 : AppColors.slate900),
-            decoration: transfer.kind == TransferKind.link
-                ? TextDecoration.underline
-                : TextDecoration.none,
-          ),
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SelectableText(
+              transfer.textBody ?? '',
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.45,
+                color: bubbleTextColor,
+              ),
+            ),
+            if (transfer.kind == TransferKind.link) ...[
+              const SizedBox(height: 8),
+              Container(height: 1, color: dividerColor),
+              const SizedBox(height: 6),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.open_in_new_rounded,
+                    size: 14,
+                    color: isOutgoing ? p.neutralFillText : p.accent,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    "Tautan Web",
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: isOutgoing ? p.neutralFillText : p.accent,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
         );
 
       case TransferKind.photo:
       case TransferKind.file:
-        return Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: isDark ? AppColors.slate900 : AppColors.slate100,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: AppColors.tealPrimary.withOpacity(0.15),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  transfer.kind == TransferKind.photo
-                      ? Icons.image_rounded
-                      : Icons.insert_drive_file_rounded,
-                  color: AppColors.tealPrimary,
-                  size: 24,
-                ),
+        final tileBg = isOutgoing
+            ? Colors.black.withOpacity(isDark ? 0.14 : 0.08)
+            : p.tile;
+
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: tileBg,
+                borderRadius: BorderRadius.circular(12),
+                border: isOutgoing ? null : Border.all(color: p.border, width: 1),
               ),
-              const SizedBox(width: 10),
-              Flexible(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      transfer.fileName ?? 'Berkas',
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                      ),
-                      overflow: TextOverflow.ellipsis,
+              child: Icon(
+                transfer.kind == TransferKind.photo
+                    ? Icons.image_outlined
+                    : Icons.description_outlined,
+                color: isOutgoing ? p.neutralFillText : p.accent,
+                size: 20,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    transfer.fileName ?? 'Berkas',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: 'monospace',
+                      color: bubbleTextColor,
                     ),
-                    if (transfer.fileSize != null)
-                      Text(
-                        _formatFileSize(transfer.fileSize!),
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: AppColors.slate600,
-                        ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (transfer.fileSize != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      _formatFileSize(transfer.fileSize!),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isOutgoing
+                            ? p.neutralFillText.withOpacity(0.75)
+                            : p.textMuted,
                       ),
+                    ),
                   ],
-                ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         );
     }
   }
 
-  Widget _buildActionButtons(BuildContext context) {
+  Widget _buildActionButtons(
+    BuildContext context,
+    SyncBoardPalette p,
+    bool isOutgoing,
+  ) {
     return Wrap(
-      spacing: 4,
+      spacing: 6,
+      runSpacing: 4,
       children: [
-        // Salin (Copies to clipboard)
         if (transfer.textBody != null)
-          _SmallButton(
+          _ActionPillButton(
             icon: Icons.copy_rounded,
             label: "Salin",
+            onNeutralFill: isOutgoing,
             onTap: onCopy ??
                 () {
                   Clipboard.setData(ClipboardData(text: transfer.textBody!));
@@ -204,43 +266,42 @@ class ChatBubble extends StatelessWidget {
                   );
                 },
           ),
-
-        // Simpan File
         if (transfer.kind == TransferKind.file || transfer.kind == TransferKind.photo) ...[
           if (transfer.status == TransferStatus.done && onOpenFile != null)
-            _SmallButton(
+            _ActionPillButton(
               icon: Icons.open_in_new_rounded,
               label: "Buka File",
+              accentIcon: !isOutgoing,
+              onNeutralFill: isOutgoing,
               onTap: onOpenFile!,
             ),
           if (transfer.status == TransferStatus.done && onSaveFile != null)
-            _SmallButton(
-              icon: Icons.download_rounded,
-              label: "Simpan File",
+            _ActionPillButton(
+              icon: Icons.folder_open_rounded,
+              label: "Lokasi File",
+              accentIcon: !isOutgoing,
+              onNeutralFill: isOutgoing,
               onTap: onSaveFile!,
             ),
         ],
-
-        // Coba Lagi (if failed/cancelled)
-        if (transfer.status == TransferStatus.failed ||
-            transfer.status == TransferStatus.cancelled)
-          if (onRetry != null)
-            _SmallButton(
-              icon: Icons.refresh_rounded,
-              label: "Coba Lagi",
-              onTap: onRetry!,
-            ),
-
-        // Batal (if waiting/sending)
-        if (transfer.status == TransferStatus.waiting ||
-            transfer.status == TransferStatus.sending)
-          if (onCancel != null)
-            _SmallButton(
-              icon: Icons.close_rounded,
-              label: "Batal",
-              isDestructive: true,
-              onTap: onCancel!,
-            ),
+        if ((transfer.status == TransferStatus.failed ||
+                transfer.status == TransferStatus.cancelled) &&
+            onRetry != null)
+          _ActionPillButton(
+            icon: Icons.refresh_rounded,
+            label: "Coba Lagi",
+            accentText: true,
+            onTap: onRetry!,
+          ),
+        if ((transfer.status == TransferStatus.waiting ||
+                transfer.status == TransferStatus.sending) &&
+            onCancel != null)
+          _ActionPillButton(
+            icon: Icons.close_rounded,
+            label: "Batal",
+            isDestructive: true,
+            onTap: onCancel!,
+          ),
       ],
     );
   }
@@ -261,46 +322,78 @@ class ChatBubble extends StatelessWidget {
   }
 }
 
-class _SmallButton extends StatelessWidget {
+class _ActionPillButton extends StatelessWidget {
   final IconData icon;
   final String label;
   final VoidCallback onTap;
   final bool isDestructive;
+  final bool onNeutralFill;
+  final bool accentIcon;
+  final bool accentText;
 
-  const _SmallButton({
+  const _ActionPillButton({
     required this.icon,
     required this.label,
     required this.onTap,
     this.isDestructive = false,
+    this.onNeutralFill = false,
+    this.accentIcon = false,
+    this.accentText = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final color = isDestructive ? AppColors.statusFailed : AppColors.tealPrimary;
+    final p = context.palette;
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.12),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 13, color: color),
-            const SizedBox(width: 3),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: color,
+    final Color bg;
+    final Color? borderColor;
+    final Color textColor;
+    final Color iconColor;
+
+    if (isDestructive) {
+      bg = p.dangerBg;
+      borderColor = p.dangerBorder;
+      textColor = p.dangerText;
+      iconColor = p.dangerText;
+    } else if (onNeutralFill) {
+      bg = Colors.black.withOpacity(0.10);
+      borderColor = null;
+      textColor = p.neutralFillText;
+      iconColor = p.neutralFillText;
+    } else {
+      bg = p.control;
+      borderColor = p.controlBorder;
+      textColor = accentText ? p.accent : p.textSecondary;
+      iconColor = (accentIcon || accentText) ? p.accent : p.textSecondary;
+    }
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(8),
+            border: borderColor != null ? Border.all(color: borderColor, width: 1) : null,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 13, color: iconColor),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: textColor,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
