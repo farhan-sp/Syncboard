@@ -43,13 +43,8 @@ class _SyncBoardAppState extends ConsumerState<SyncBoardApp> with WidgetsBinding
     ShareReceiverService.init();
 
     _shareSub = ShareReceiverService.sharedContentStream.listen((sharedContent) {
-      final navContext = rootNavigatorKey.currentContext;
-      if (navContext != null && navContext.mounted) {
-        showDialog(
-          context: navContext,
-          builder: (ctx) => ShareConfirmationDialog(content: sharedContent),
-        );
-      }
+      ShareReceiverService.consumePendingInitialContent();
+      _presentShareDialog(sharedContent);
     });
 
     _initFloatingOverlayBridge();
@@ -58,22 +53,36 @@ class _SyncBoardAppState extends ConsumerState<SyncBoardApp> with WidgetsBinding
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _syncOverlayStateNow();
+      final pendingShare = ShareReceiverService.consumePendingInitialContent();
+      if (pendingShare != null) {
+        _presentShareDialog(pendingShare);
+      }
     });
+  }
+
+  void _presentShareDialog(SharedContent sharedContent) {
+    final navContext = rootNavigatorKey.currentContext;
+    if (navContext != null && navContext.mounted) {
+      showDialog(
+        context: navContext,
+        builder: (ctx) => ShareConfirmationDialog(content: sharedContent),
+      );
+    }
   }
 
   void _initFloatingOverlayBridge() {
     FloatingOverlayService.registerHandlers(
       onSendText: (text) async {
-        final activeDevice = ref.read(activeDeviceProvider);
+        final activeDevice = ref.read(activeDeviceProvider).valueOrNull;
         final status = ref.read(connectionStatusProvider);
         if (activeDevice == null || status != ConnectionStatus.connected) {
           return false;
         }
-        await ref.read(transfersProvider.notifier).sendText(
+        final sent = await ref.read(transfersProvider.notifier).sendText(
               text,
               targetDeviceId: activeDevice.deviceId,
             );
-        return true;
+        return sent.status == TransferStatus.done;
       },
       onOpenFile: (savedPath) async {
         try {
@@ -122,7 +131,7 @@ class _SyncBoardAppState extends ConsumerState<SyncBoardApp> with WidgetsBinding
       ref.listenManual<ConnectionStatus>(connectionStatusProvider, (_, __) {
         _syncOverlayStateNow();
       }),
-      ref.listenManual<DeviceItem?>(activeDeviceProvider, (_, __) {
+      ref.listenManual<AsyncValue<DeviceItem?>>(activeDeviceProvider, (_, __) {
         _syncOverlayStateNow();
       }),
       ref.listenManual<List<TransferItem>>(transfersProvider, (_, __) {
@@ -140,6 +149,7 @@ class _SyncBoardAppState extends ConsumerState<SyncBoardApp> with WidgetsBinding
       _isAppForeground = true;
       FloatingOverlayService.hideOverlay();
       _syncOverlayStateNow();
+      ref.read(retentionCleanupServiceProvider).runCleanup();
     } else if (state == AppLifecycleState.paused) {
       _isAppForeground = false;
       _handleAppMinimized();
@@ -184,7 +194,7 @@ class _SyncBoardAppState extends ConsumerState<SyncBoardApp> with WidgetsBinding
   Map<String, dynamic> _buildCurrentOverlayPayload() {
     final settings = ref.read(settingsProvider);
     final connectionStatus = ref.read(connectionStatusProvider);
-    final activeDevice = ref.read(activeDeviceProvider);
+    final activeDevice = ref.read(activeDeviceProvider).valueOrNull;
     final transfers = ref.read(transfersProvider);
     final pinnedOrder = ref.read(pinnedOrderProvider);
     final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;

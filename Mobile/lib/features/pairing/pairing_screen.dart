@@ -8,11 +8,9 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../core/connection/connection_provider.dart';
 import '../../core/connection/tls_pinned_client.dart';
-import '../../core/db/database_service.dart';
 import '../../core/db/settings_provider.dart';
 import '../../core/pairing/pairing_manager.dart';
 import '../../core/protocol/protocol_models.dart';
-import '../../core/secrets/secure_storage_service.dart';
 import '../../shared/theme/app_theme.dart';
 
 class PairingScreen extends ConsumerStatefulWidget {
@@ -47,8 +45,8 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
     super.initState();
     _pairingManager = widget.pairingManager ??
         PairingManager(
-          secureStorage: SecureStorageService(),
-          databaseService: DatabaseService(),
+          secureStorage: ref.read(secureStorageServiceProvider),
+          databaseService: ref.read(databaseServiceProvider),
         );
     if (widget.testQrStream != null) {
       _testQrSub = widget.testQrStream!.listen(_handleScannedQrString);
@@ -418,7 +416,7 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
                                         await _pairingManager.awaitDesktopApproval(session);
 
                                     ref.read(trustedDevicesProvider.notifier).addDevice(pairedDevice);
-                                    ref.read(activeDeviceProvider.notifier).state = pairedDevice;
+                                    ref.read(activeDeviceProvider.notifier).setDevice(pairedDevice);
                                     ref.read(connectionManagerProvider).connectToDevice(pairedDevice);
 
                                     if (!mounted) return;

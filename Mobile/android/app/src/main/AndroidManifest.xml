@@ -25,6 +25,10 @@
     <!-- Floating bubble overlay permission (Opsi A) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
+    <!-- Storage permissions for Android 8-12 compatibility -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+
     <application
         android:label="SyncBoard"
         android:name="${applicationName}"

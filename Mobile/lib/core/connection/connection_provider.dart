@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../db/database_service.dart';
 import '../db/models.dart';
@@ -41,29 +42,85 @@ final connectionManagerProvider = Provider<ConnectionManager>((ref) {
 // Connection status stream provider
 final connectionStatusProvider = StateProvider<ConnectionStatus>((ref) {
   final manager = ref.watch(connectionManagerProvider);
-  manager.statusStream.listen((newStatus) {
+  final sub = manager.statusStream.listen((newStatus) {
     ref.controller.state = newStatus;
   });
+  ref.onDispose(sub.cancel);
   return manager.status;
 });
 
-// Currently active desktop device
-final activeDeviceProvider = StateProvider<DeviceItem?>((ref) {
-  final dbService = ref.watch(databaseServiceProvider);
-  final connManager = ref.watch(connectionManagerProvider);
+// ─────────────────────────────────────────────────────────────────────────────
+// FIX: activeDeviceProvider — Gunakan AsyncNotifier agar tidak ada race condition.
+// ─────────────────────────────────────────────────────────────────────────────
+final activeDeviceProvider =
+    AsyncNotifierProvider<ActiveDeviceNotifier, DeviceItem?>(
+  ActiveDeviceNotifier.new,
+);
 
-  // Asynchronously load active device from SQLite on app startup
-  dbService.getActiveDevice().then((active) {
-    if (active != null && ref.controller.state == null) {
-      ref.controller.state = active;
-      if (connManager.status == ConnectionStatus.disconnected) {
-        connManager.connectToDevice(active);
-      }
+class ActiveDeviceNotifier extends AsyncNotifier<DeviceItem?> {
+  bool _hasManualUpdate = false;
+  DeviceItem? _manualDevice;
+
+  @override
+  Future<DeviceItem?> build() async {
+    _hasManualUpdate = false;
+    final dbService = ref.read(databaseServiceProvider);
+    final connManager = ref.read(connectionManagerProvider);
+
+    DeviceItem? active;
+    try {
+      active = await dbService.getActiveDevice();
+    } catch (_) {
+      return _hasManualUpdate ? _manualDevice : null;
     }
-  }).catchError((_) {});
 
-  return null;
-});
+    if (_hasManualUpdate) {
+      return _manualDevice;
+    }
+
+    if (active != null && connManager.status == ConnectionStatus.disconnected) {
+      // Mulai koneksi secara async tanpa memblokir state awal AsyncData(active),
+      // sambil tetap menangkap error agar tidak terjadi unhandled exception.
+      unawaited(connManager.connectToDevice(active).catchError((_) {}));
+    }
+
+    return active;
+  }
+
+  /// Memperbarui state device aktif secara sinkron (mis. saat rename, connect, disconnect).
+  void setDevice(DeviceItem? device) {
+    _hasManualUpdate = true;
+    _manualDevice = device;
+    state = AsyncData(device);
+  }
+
+  /// Dipanggil setelah pairing berhasil atau pengguna memilih device.
+  Future<void> setActiveDevice(DeviceItem device) async {
+    setDevice(device);
+    final connManager = ref.read(connectionManagerProvider);
+    if (connManager.status == ConnectionStatus.disconnected) {
+      try {
+        await connManager.connectToDevice(device);
+      } catch (_) {}
+    }
+  }
+
+  /// Dipanggil saat pengguna menekan "Putuskan".
+  Future<void> disconnect() async {
+    final connManager = ref.read(connectionManagerProvider);
+    await connManager.disconnect();
+    setDevice(null);
+  }
+
+  /// Dipanggil saat pengguna menghapus pasangan perangkat.
+  Future<void> unpair(String deviceId) async {
+    final connManager = ref.read(connectionManagerProvider);
+    await connManager.unpairDevice(deviceId);
+    if (state.valueOrNull?.deviceId == deviceId) {
+      setDevice(null);
+    }
+  }
+}
 
 // All trusted paired devices
 final trustedDevicesProvider = StateNotifierProvider<TrustedDevicesNotifier, List<DeviceItem>>((ref) {

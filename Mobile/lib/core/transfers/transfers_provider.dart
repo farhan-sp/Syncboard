@@ -84,6 +84,7 @@ final fileTransferManagerProvider = Provider<FileTransferManager>((ref) {
   final manager = FileTransferManager(
     connectionManager: connectionManager,
     databaseService: dbService,
+    getSaveFolder: () => ref.read(settingsProvider).saveFolder,
   );
 
   ref.onDispose(() {
@@ -207,7 +208,7 @@ class TransfersNotifier extends StateNotifier<List<TransferItem>> {
     } catch (_) {}
   }
 
-  Future<void> sendText(String text, {String? targetDeviceId}) async {
+  Future<TransferItem> sendText(String text, {String? targetDeviceId}) async {
     final devId = targetDeviceId ?? 'desktop';
     final isUrl = TextTransferManager.isWebUrl(text);
 
@@ -237,16 +238,19 @@ class TransfersNotifier extends StateNotifier<List<TransferItem>> {
         for (final item in state)
           if (item.id == tempId) resultItem else item
       ];
+      return resultItem;
     } catch (_) {
+      final failedItem = tempItem.copyWith(status: TransferStatus.failed);
       state = [
         for (final item in state)
-          if (item.id == tempId) tempItem.copyWith(status: TransferStatus.failed) else item
+          if (item.id == tempId) failedItem else item
       ];
+      return failedItem;
     }
   }
 
-  Future<void> sendFile(File file, {required String targetDeviceId, bool isPhoto = false}) async {
-    await fileManager.sendFile(
+  Future<TransferItem> sendFile(File file, {required String targetDeviceId, bool isPhoto = false}) async {
+    return await fileManager.sendFile(
       file: file,
       targetDeviceId: targetDeviceId,
       isPhoto: isPhoto,
@@ -254,7 +258,15 @@ class TransfersNotifier extends StateNotifier<List<TransferItem>> {
   }
 
   Future<void> togglePin(String id) async {
-    final current = state.firstWhere((t) => t.id == id);
+    TransferItem? current;
+    for (final t in state) {
+      if (t.id == id) {
+        current = t;
+        break;
+      }
+    }
+    if (current == null) return;
+
     final newPinned = !current.pinned;
     onPinOrderChanged?.call(id, newPinned);
     await dbService.setTransferPinned(id, newPinned);
@@ -278,9 +290,21 @@ class TransfersNotifier extends StateNotifier<List<TransferItem>> {
   }
 
   Future<void> retry(String id) async {
-    final item = state.firstWhere((t) => t.id == id);
+    TransferItem? item;
+    for (final t in state) {
+      if (t.id == id) {
+        item = t;
+        break;
+      }
+    }
+    if (item == null) return;
+
     if (item.kind == TransferKind.text || item.kind == TransferKind.link) {
-      final updated = await textManager.retrySendText(item);
+      final settings = getSettings();
+      final updated = await textManager.retrySendText(
+        item,
+        retentionDurationMinutes: settings.retentionDurationMinutes,
+      );
       state = [
         for (final it in state)
           if (it.id == id) updated else it

@@ -15,8 +15,6 @@ class BinaryChunk {
 }
 
 class ChunkFraming {
-  static const _uuid = Uuid();
-
   /// Packs a transfer ID, byte offset, and payload into a single binary frame.
   /// Frame Header (24 bytes):
   /// [0..15]  : 16-byte Transfer ID (UUID)

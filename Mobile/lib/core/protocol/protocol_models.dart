@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'protocol_constants.dart';
 
 class QrPayload {

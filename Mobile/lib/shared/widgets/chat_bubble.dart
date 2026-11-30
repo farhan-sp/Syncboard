@@ -32,7 +32,7 @@ class ChatBubble extends StatelessWidget {
     final bubbleBg = isOutgoing ? p.neutralFillBg : p.surface;
     final bubbleTextColor = isOutgoing ? p.neutralFillText : p.text;
     final dividerColor = isOutgoing
-        ? p.neutralFillText.withOpacity(0.15)
+        ? p.neutralFillText.withValues(alpha: 0.15)
         : p.divider;
 
     return Padding(
@@ -184,7 +184,7 @@ class ChatBubble extends StatelessWidget {
       case TransferKind.photo:
       case TransferKind.file:
         final tileBg = isOutgoing
-            ? Colors.black.withOpacity(isDark ? 0.14 : 0.08)
+            ? Colors.black.withValues(alpha: isDark ? 0.14 : 0.08)
             : p.tile;
 
         return Row(
@@ -228,7 +228,7 @@ class ChatBubble extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 12,
                         color: isOutgoing
-                            ? p.neutralFillText.withOpacity(0.75)
+                            ? p.neutralFillText.withValues(alpha: 0.75)
                             : p.textMuted,
                       ),
                     ),
@@ -356,7 +356,7 @@ class _ActionPillButton extends StatelessWidget {
       textColor = p.dangerText;
       iconColor = p.dangerText;
     } else if (onNeutralFill) {
-      bg = Colors.black.withOpacity(0.10);
+      bg = Colors.black.withValues(alpha: 0.10);
       borderColor = null;
       textColor = p.neutralFillText;
       iconColor = p.neutralFillText;

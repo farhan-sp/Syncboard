@@ -37,6 +37,14 @@ class _FakeConnectionManager extends Fake implements ConnectionManager {
   Stream<ConnectionStatus> get statusStream => const Stream.empty();
 }
 
+class _FakeActiveDeviceNotifier extends ActiveDeviceNotifier {
+  final DeviceItem? _initial;
+  _FakeActiveDeviceNotifier(this._initial);
+
+  @override
+  Future<DeviceItem?> build() async => _initial;
+}
+
 void main() {
   testWidgets('KirimScreen header, banner, empty state, and Send button state work properly',
       (WidgetTester tester) async {
@@ -44,7 +52,7 @@ void main() {
       ProviderScope(
         key: const ValueKey('disconnected'),
         overrides: [
-          activeDeviceProvider.overrideWith((ref) => null),
+          activeDeviceProvider.overrideWith(() => _FakeActiveDeviceNotifier(null)),
           connectionStatusProvider.overrideWith((ref) => ConnectionStatus.disconnected),
           transfersProvider.overrideWith((ref) => _FakeTransfersNotifier([])),
         ],
@@ -97,7 +105,7 @@ void main() {
       ProviderScope(
         key: const ValueKey('connected'),
         overrides: [
-          activeDeviceProvider.overrideWith((ref) => mockDevice),
+          activeDeviceProvider.overrideWith(() => _FakeActiveDeviceNotifier(mockDevice)),
           connectionStatusProvider.overrideWith((ref) => ConnectionStatus.connected),
           transfersProvider.overrideWith((ref) => _FakeTransfersNotifier([mockTransfer])),
         ],
@@ -146,7 +154,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          activeDeviceProvider.overrideWith((ref) => null),
+          activeDeviceProvider.overrideWith(() => _FakeActiveDeviceNotifier(null)),
           connectionStatusProvider.overrideWith((ref) => ConnectionStatus.disconnected),
           transfersProvider.overrideWith((ref) => _FakeTransfersNotifier([])),
         ],

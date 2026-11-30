@@ -26,13 +26,13 @@ class TransferStatusChip extends StatelessWidget {
       TransferStatus.sending => (
           p.accentTintBg,
           p.accentTintText,
-          p.accentTintBg.withOpacity(0.4),
+          p.accentTintBg.withValues(alpha: 0.4),
           Icons.sync_rounded,
         ),
       TransferStatus.done => (
           p.accentTintBg,
           p.accentTintText,
-          p.accentTintBg.withOpacity(0.4),
+          p.accentTintBg.withValues(alpha: 0.4),
           Icons.check_circle_outline_rounded,
         ),
       TransferStatus.cancelled => (

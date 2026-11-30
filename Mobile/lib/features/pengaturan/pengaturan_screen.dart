@@ -610,7 +610,7 @@ class _PengaturanScreenState extends ConsumerState<PengaturanScreen>
                         const SizedBox(height: 2),
                         Text(
                           "Kosongkan seluruh rekaman teks dan aktivitas transfer di perangkat ini.",
-                          style: TextStyle(color: p.dangerText.withOpacity(0.85), fontSize: 12),
+                          style: TextStyle(color: p.dangerText.withValues(alpha: 0.85), fontSize: 12),
                         ),
                       ],
                     ),
@@ -731,7 +731,7 @@ class _PengaturanScreenState extends ConsumerState<PengaturanScreen>
             boxShadow: (selected && !isDark)
                 ? [
                     BoxShadow(
-                      color: Colors.black.withOpacity(0.12),
+                      color: Colors.black.withValues(alpha: 0.12),
                       blurRadius: 2,
                       offset: const Offset(0, 1),
                     ),
