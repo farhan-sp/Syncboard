@@ -124,27 +124,31 @@ class _RiwayatScreenState extends ConsumerState<RiwayatScreen> {
             IconButton(
               icon: Icon(Icons.push_pin_rounded, color: p.accent),
               tooltip: "Sematkan / Lepas Sematan",
-              onPressed: () {
-                for (final id in _selectedItemIds) {
-                  ref.read(transfersProvider.notifier).togglePin(id);
-                }
+              onPressed: () async {
+                final ids = _selectedItemIds.toList();
                 setState(() {
                   _isSelectionMode = false;
                   _selectedItemIds.clear();
                 });
+                final notifier = ref.read(transfersProvider.notifier);
+                for (final id in ids) {
+                  await notifier.togglePin(id);
+                }
               },
             ),
             IconButton(
               icon: Icon(Icons.delete_rounded, color: p.dangerText),
               tooltip: "Hapus Dipilih",
-              onPressed: () {
-                for (final id in _selectedItemIds) {
-                  ref.read(transfersProvider.notifier).delete(id);
-                }
+              onPressed: () async {
+                final ids = _selectedItemIds.toList();
                 setState(() {
                   _isSelectionMode = false;
                   _selectedItemIds.clear();
                 });
+                final notifier = ref.read(transfersProvider.notifier);
+                for (final id in ids) {
+                  await notifier.delete(id);
+                }
               },
             ),
           ] else ...[

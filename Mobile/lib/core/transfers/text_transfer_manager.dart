@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 import '../connection/connection_manager.dart';
+import '../connection/connection_provider.dart';
 import '../db/database_service.dart';
 import '../db/models.dart';
 import '../protocol/protocol_constants.dart';
@@ -14,8 +15,10 @@ class TextTransferManager {
   static const _uuid = Uuid();
 
   final Map<String, Completer<bool>> _pendingAcks = {};
+  final Set<String> _recentIncomingIds = <String>{};
   final StreamController<TransferItem> _incomingTextController =
       StreamController<TransferItem>.broadcast();
+  StreamSubscription<dynamic>? _messageSubscription;
 
   Stream<TransferItem> get incomingTextStream => _incomingTextController.stream;
 
@@ -24,7 +27,7 @@ class TextTransferManager {
     required this.databaseService,
   }) {
     // Listen to incoming messages from active WebSocket connection
-    connectionManager.messageStream.listen(_handleIncomingMessage);
+    _messageSubscription = connectionManager.messageStream.listen(_handleIncomingMessage);
   }
 
   static bool isWebUrl(String raw) {
@@ -51,7 +54,7 @@ class TextTransferManager {
     int retentionDurationMinutes = 60,
   }) async {
     final ws = connectionManager.activeWebSocket;
-    if (ws == null || connectionManager.status.name != 'connected') {
+    if (ws == null || connectionManager.status != ConnectionStatus.connected) {
       throw StateError("Tidak ada koneksi aktif ke desktop.");
     }
 
@@ -111,19 +114,26 @@ class TextTransferManager {
   }
 
   /// Retries sending a failed text transfer
-  Future<TransferItem> retrySendText(TransferItem failedItem) async {
+  Future<TransferItem> retrySendText(
+    TransferItem failedItem, {
+    int retentionDurationMinutes = 60,
+  }) async {
     if (failedItem.textBody == null) return failedItem;
 
     return await sendText(
       body: failedItem.textBody!,
       targetDeviceId: failedItem.deviceId,
       retentionMode: failedItem.expiresAt != null ? RetentionMode.sendOnce : RetentionMode.save,
+      retentionDurationMinutes: retentionDurationMinutes,
     );
   }
 
-  void _handleIncomingMessage(dynamic rawData) async {
+  void _handleIncomingMessage(dynamic rawData) {
     if (rawData is! String) return;
+    unawaited(_processIncomingControlMessage(rawData));
+  }
 
+  Future<void> _processIncomingControlMessage(String rawData) async {
     try {
       final json = jsonDecode(rawData);
       if (json is! Map<String, dynamic>) return;
@@ -141,11 +151,19 @@ class TextTransferManager {
   Future<void> _processIncomingTextSend(Map<String, dynamic> json) async {
     final msg = TextSendMessage.fromJson(json);
 
-    // 1. Immediately reply with text.ack
+    // 1. Immediately reply with text.ack (including for retransmitted duplicates)
     final ack = TextAckMessage(id: msg.id);
     try {
       connectionManager.activeWebSocket?.add(jsonEncode(ack.toJson()));
     } catch (_) {}
+
+    if (_recentIncomingIds.contains(msg.id)) {
+      return;
+    }
+    _recentIncomingIds.add(msg.id);
+    if (_recentIncomingIds.length > 200) {
+      _recentIncomingIds.remove(_recentIncomingIds.first);
+    }
 
     // 2. Preserve exact byte-for-byte UTF-8 body (no trimming)
     final isUrl = msg.kind == 'link';
@@ -185,7 +203,10 @@ class TextTransferManager {
   }
 
   void dispose() {
+    _messageSubscription?.cancel();
+    _messageSubscription = null;
     _pendingAcks.clear();
+    _recentIncomingIds.clear();
     _incomingTextController.close();
   }
 }

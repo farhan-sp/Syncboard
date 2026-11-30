@@ -60,7 +60,7 @@ class _KirimScreenState extends ConsumerState<KirimScreen> {
     final hasFiles = _pendingAttachments.isNotEmpty;
     if (!hasText && !hasFiles) return;
 
-    final activeDevice = ref.read(activeDeviceProvider);
+    final activeDevice = ref.read(activeDeviceProvider).valueOrNull;
     final connectionStatus = ref.read(connectionStatusProvider);
     final isConnected = connectionStatus == ConnectionStatus.connected && activeDevice != null;
 
@@ -239,7 +239,7 @@ class _KirimScreenState extends ConsumerState<KirimScreen> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final activeDevice = ref.watch(activeDeviceProvider);
+    final activeDevice = ref.watch(activeDeviceProvider).valueOrNull;
     final connectionStatus = ref.watch(connectionStatusProvider);
     final transfers = ref.watch(transfersProvider);
 
@@ -559,8 +559,8 @@ class _KirimScreenState extends ConsumerState<KirimScreen> {
                         style: IconButton.styleFrom(
                           backgroundColor: p.accent,
                           foregroundColor: p.onAccent,
-                          disabledBackgroundColor: p.accent.withOpacity(0.35),
-                          disabledForegroundColor: p.onAccent.withOpacity(0.6),
+                          disabledBackgroundColor: p.accent.withValues(alpha: 0.35),
+                          disabledForegroundColor: p.onAccent.withValues(alpha: 0.6),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
                           ),

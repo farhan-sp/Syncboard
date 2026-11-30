@@ -30,7 +30,7 @@ class SyncProgressBar extends StatelessWidget {
                 label!,
                 style: TextStyle(
                   fontSize: 11,
-                  color: onNeutralFill ? p.neutralFillText.withOpacity(0.75) : p.textMuted,
+                  color: onNeutralFill ? p.neutralFillText.withValues(alpha: 0.75) : p.textMuted,
                 ),
               ),
               Text(
@@ -51,7 +51,7 @@ class SyncProgressBar extends StatelessWidget {
             value: clamped,
             minHeight: 5,
             backgroundColor: onNeutralFill
-                ? Colors.black.withOpacity(0.14)
+                ? Colors.black.withValues(alpha: 0.14)
                 : p.progressTrack,
             valueColor: AlwaysStoppedAnimation<Color>(p.accent),
           ),

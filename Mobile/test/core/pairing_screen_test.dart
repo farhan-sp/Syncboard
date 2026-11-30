@@ -51,6 +51,11 @@ class _FakeSettingsNotifier extends SettingsNotifier {
   _FakeSettingsNotifier() : super();
 }
 
+class _FakeActiveDeviceNotifier extends ActiveDeviceNotifier {
+  @override
+  Future<DeviceItem?> build() async => null;
+}
+
 class _FakePairingManager extends PairingManager {
   bool shouldRejectOnApproval = false;
   bool shouldFailOnInitiate = false;
@@ -134,6 +139,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          activeDeviceProvider.overrideWith(() => _FakeActiveDeviceNotifier()),
           connectionManagerProvider.overrideWithValue(fakeConnManager),
           trustedDevicesProvider.overrideWith((ref) => trustedNotifier),
           settingsProvider.overrideWith((ref) => settingsNotifier),

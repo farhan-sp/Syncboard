@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -6,13 +7,26 @@ import 'models.dart';
 
 class DatabaseService {
   static Database? _database;
+  static Completer<Database>? _dbCompleter;
   static const String dbName = 'syncboard.db';
   static const int dbVersion = 1;
 
   Future<Database> get database async {
-    if (_database != null) return _database!;
-    _database = await _initDatabase();
-    return _database!;
+    if (_database != null && _database!.isOpen) return _database!;
+    if (_dbCompleter != null) return _dbCompleter!.future;
+
+    final completer = Completer<Database>();
+    _dbCompleter = completer;
+    try {
+      final db = await _initDatabase();
+      _database = db;
+      completer.complete(db);
+      return db;
+    } catch (e, st) {
+      _dbCompleter = null;
+      completer.completeError(e, st);
+      rethrow;
+    }
   }
 
   Future<Database> _initDatabase() async {
@@ -23,7 +37,12 @@ class DatabaseService {
       path,
       version: dbVersion,
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
     );
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    // Migration hook reserved for future schema updates (v2+)
   }
 
   Future<void> _onCreate(Database db, int version) async {

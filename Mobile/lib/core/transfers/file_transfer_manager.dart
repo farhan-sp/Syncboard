@@ -71,6 +71,12 @@ class ActiveFileSendSession {
 class FileTransferManager {
   final ConnectionManager connectionManager;
   final DatabaseService databaseService;
+
+  // FIX: Callback untuk membaca saveFolder dari settings saat runtime,
+  // sehingga file yang diterima disimpan ke folder yang dipilih pengguna
+  // (bukan selalu ke private app directory).
+  final String Function()? getSaveFolder;
+
   static const _uuid = Uuid();
 
   final Map<String, Completer<bool>> _pendingOfferDecisions = {};
@@ -91,6 +97,7 @@ class FileTransferManager {
   FileTransferManager({
     required this.connectionManager,
     required this.databaseService,
+    this.getSaveFolder,
   }) {
     _messageSubscription = connectionManager.messageStream.listen(_handleIncomingMessage);
     _statusSubscription = connectionManager.statusStream.listen((status) {
@@ -113,7 +120,7 @@ class FileTransferManager {
     bool isPhoto = false,
   }) async {
     final ws = connectionManager.activeWebSocket;
-    if (ws == null || connectionManager.status.name != 'connected') {
+    if (ws == null || connectionManager.status != ConnectionStatus.connected) {
       throw StateError("Tidak ada koneksi aktif ke desktop.");
     }
 
@@ -194,8 +201,10 @@ class FileTransferManager {
 
       // 4. Wait for receiver's file.done verification result
       final verifiedOk = await sendSession.completionCompleter.future.timeout(
-        const Duration(seconds: 15),
-        onTimeout: () => true,
+        const Duration(seconds: 30),
+        onTimeout: () => throw TimeoutException(
+          "Desktop tidak mengirim konfirmasi verifikasi file tepat waktu.",
+        ),
       );
       if (!verifiedOk) {
         if (sendSession.isCancelled && !sendSession.isDisconnected) {
@@ -293,44 +302,48 @@ class FileTransferManager {
 
   // --- INCOMING FILE TRANSFER ---
 
-  void _handleIncomingMessage(dynamic rawData) async {
+  void _handleIncomingMessage(dynamic rawData) {
     if (rawData is String) {
-      try {
-        final json = jsonDecode(rawData);
-        if (json is! Map<String, dynamic>) return;
-
-        final type = json['type'] as String?;
-
-        if (type == ProtocolConstants.typeFileOffer) {
-          await _handleIncomingFileOffer(FileOfferMessage.fromJson(json));
-        } else if (type == ProtocolConstants.typeFileAccept) {
-          final accept = FileAcceptMessage.fromJson(json);
-          final completer = _pendingOfferDecisions[accept.id];
-          if (completer != null && !completer.isCompleted) {
-            completer.complete(true);
-          }
-        } else if (type == ProtocolConstants.typeFileReject) {
-          final reject = FileRejectMessage.fromJson(json);
-          final completer = _pendingOfferDecisions[reject.id];
-          if (completer != null && !completer.isCompleted) {
-            completer.complete(false);
-          }
-        } else if (type == ProtocolConstants.typeFileProgress) {
-          // Progress update from peer
-          final progress = FileProgressMessage.fromJson(json);
-          _handlePeerProgress(progress);
-        } else if (type == ProtocolConstants.typeFileDone) {
-          final done = FileDoneMessage.fromJson(json);
-          await _handleFileDone(done);
-        } else if (type == ProtocolConstants.typeTransferCancel) {
-          final cancel = TransferCancelMessage.fromJson(json);
-          _handleTransferCancel(cancel.id);
-        }
-      } catch (_) {}
+      unawaited(_processIncomingControlMessage(rawData));
     } else if (rawData is List<int>) {
       // Binary chunk frame
       _handleIncomingBinaryChunk(Uint8List.fromList(rawData));
     }
+  }
+
+  Future<void> _processIncomingControlMessage(String rawData) async {
+    try {
+      final json = jsonDecode(rawData);
+      if (json is! Map<String, dynamic>) return;
+
+      final type = json['type'] as String?;
+
+      if (type == ProtocolConstants.typeFileOffer) {
+        await _handleIncomingFileOffer(FileOfferMessage.fromJson(json));
+      } else if (type == ProtocolConstants.typeFileAccept) {
+        final accept = FileAcceptMessage.fromJson(json);
+        final completer = _pendingOfferDecisions[accept.id];
+        if (completer != null && !completer.isCompleted) {
+          completer.complete(true);
+        }
+      } else if (type == ProtocolConstants.typeFileReject) {
+        final reject = FileRejectMessage.fromJson(json);
+        final completer = _pendingOfferDecisions[reject.id];
+        if (completer != null && !completer.isCompleted) {
+          completer.complete(false);
+        }
+      } else if (type == ProtocolConstants.typeFileProgress) {
+        // Progress update from peer
+        final progress = FileProgressMessage.fromJson(json);
+        _handlePeerProgress(progress);
+      } else if (type == ProtocolConstants.typeFileDone) {
+        final done = FileDoneMessage.fromJson(json);
+        await _handleFileDone(done);
+      } else if (type == ProtocolConstants.typeTransferCancel) {
+        final cancel = TransferCancelMessage.fromJson(json);
+        _handleTransferCancel(cancel.id);
+      }
+    } catch (_) {}
   }
 
   Future<void> _handleIncomingFileOffer(FileOfferMessage offer) async {
@@ -403,6 +416,27 @@ class FileTransferManager {
       final chunk = ChunkFraming.unpack(frame);
       final session = _activeReceiveSessions[chunk.transferId];
       if (session == null || session.isFinalizing) return;
+
+      if (chunk.offset < session.bytesReceived) {
+        // Duplicate/retransmitted chunk already written; ignore safely
+        return;
+      }
+      if (chunk.offset > session.bytesReceived) {
+        // Out-of-order / missing bytes would corrupt file; abort cleanly
+        session.isFinalizing = true;
+        _activeReceiveSessions.remove(chunk.transferId);
+        unawaited(session.sink.close().catchError((_) {}));
+        _deleteTempFile(session.tempFile);
+        unawaited(
+          databaseService
+              .updateTransferStatus(chunk.transferId, TransferStatus.failed)
+              .catchError((_) {}),
+        );
+        _transferUpdateController.add(
+          session.initialItem.copyWith(status: TransferStatus.failed),
+        );
+        return;
+      }
 
       session.sink.add(chunk.payload);
       session.bytesReceived += chunk.payload.length;
@@ -477,10 +511,9 @@ class FileTransferManager {
 
     // Sanitize filename and move to destination folder
     final sanitizedName = FileNameSanitizer.sanitize(session.offer.name);
-    final appDir = await getApplicationDocumentsDirectory();
-    final destDir = Directory(p.join(appDir.path, 'SyncBoard'));
-    if (!destDir.existsSync()) destDir.createSync(recursive: true);
 
+    // Gunakan saveFolder dari settings jika tersedia & dapat ditulis, dengan fallback aman
+    final destDir = await _resolveDestinationDirectory();
     final finalFile = FileNameSanitizer.getUniqueFile(destDir, sanitizedName);
     try {
       await session.tempFile.rename(finalFile.path);
@@ -544,9 +577,13 @@ class FileTransferManager {
     // If receiving:
     final receiveSession = _activeReceiveSessions.remove(transferId);
     if (receiveSession != null) {
-      receiveSession.sink.close().catchError((_) {});
+      unawaited(receiveSession.sink.close().catchError((_) {}));
       _deleteTempFile(receiveSession.tempFile);
-      databaseService.updateTransferStatus(transferId, TransferStatus.cancelled);
+      unawaited(
+        databaseService
+            .updateTransferStatus(transferId, TransferStatus.cancelled)
+            .catchError((_) {}),
+      );
       _transferUpdateController.add(
         receiveSession.initialItem.copyWith(status: TransferStatus.cancelled),
       );
@@ -559,7 +596,11 @@ class FileTransferManager {
       if (!sendSession.completionCompleter.isCompleted) {
         sendSession.completionCompleter.complete(false);
       }
-      databaseService.updateTransferStatus(transferId, TransferStatus.cancelled);
+      unawaited(
+        databaseService
+            .updateTransferStatus(transferId, TransferStatus.cancelled)
+            .catchError((_) {}),
+      );
       _transferUpdateController.add(
         sendSession.initialItem.copyWith(status: TransferStatus.cancelled),
       );
@@ -577,9 +618,13 @@ class FileTransferManager {
     for (final s in _activeReceiveSessions.values.toList()) {
       _activeReceiveSessions.remove(s.offer.id);
       if (!s.isFinalizing) {
-        s.sink.close().catchError((_) {});
+        unawaited(s.sink.close().catchError((_) {}));
         _deleteTempFile(s.tempFile);
-        databaseService.updateTransferStatus(s.offer.id, TransferStatus.failed);
+        unawaited(
+          databaseService
+              .updateTransferStatus(s.offer.id, TransferStatus.failed)
+              .catchError((_) {}),
+        );
         _transferUpdateController.add(s.initialItem.copyWith(status: TransferStatus.failed));
       }
     }
@@ -591,7 +636,11 @@ class FileTransferManager {
       if (!s.completionCompleter.isCompleted) {
         s.completionCompleter.complete(false);
       }
-      databaseService.updateTransferStatus(s.transferId, TransferStatus.failed);
+      unawaited(
+        databaseService
+            .updateTransferStatus(s.transferId, TransferStatus.failed)
+            .catchError((_) {}),
+      );
       _transferUpdateController.add(s.initialItem.copyWith(status: TransferStatus.failed));
     }
   }
@@ -613,6 +662,62 @@ class FileTransferManager {
       throw FileSystemException("Berkas tidak ditemukan", filePath);
     }
     await OpenFilex.open(filePath);
+  }
+
+  /// Resolves a writable destination directory for received files.
+  ///
+  /// Priority:
+  /// 1. Custom folder from settings (if absolute & writable)
+  /// 2. External storage Downloads/SyncBoard
+  /// 3. Private application documents dir (guaranteed writable fallback)
+  Future<Directory> _resolveDestinationDirectory() async {
+    final settingsFolderHint = getSaveFolder?.call();
+
+    if (settingsFolderHint != null &&
+        settingsFolderHint.isNotEmpty &&
+        settingsFolderHint != 'Unduhan/SyncBoard') {
+      final customDir = Directory(settingsFolderHint);
+      if (customDir.isAbsolute && await _ensureWritableDirectory(customDir)) {
+        return customDir;
+      }
+    }
+
+    try {
+      final externalDirs = await getExternalStorageDirectories(
+        type: StorageDirectory.downloads,
+      );
+      if (externalDirs != null && externalDirs.isNotEmpty) {
+        final extSyncBoard = Directory(p.join(externalDirs.first.path, 'SyncBoard'));
+        if (await _ensureWritableDirectory(extSyncBoard)) {
+          return extSyncBoard;
+        }
+      }
+    } catch (_) {
+      // External storage unavailable (e.g. emulator without SD card or test env)
+    }
+
+    final appDir = await getApplicationDocumentsDirectory();
+    final fallbackDir = Directory(p.join(appDir.path, 'SyncBoard'));
+    if (!fallbackDir.existsSync()) {
+      fallbackDir.createSync(recursive: true);
+    }
+    return fallbackDir;
+  }
+
+  Future<bool> _ensureWritableDirectory(Directory dir) async {
+    try {
+      if (!dir.existsSync()) {
+        dir.createSync(recursive: true);
+      }
+      final probe = File(p.join(dir.path, '.syncboard_write_probe'));
+      await probe.writeAsBytes(const [], flush: true);
+      if (probe.existsSync()) {
+        await probe.delete();
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   void _deleteTempFile(File file) {

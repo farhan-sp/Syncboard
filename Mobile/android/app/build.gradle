@@ -22,9 +22,25 @@ if (flutterVersionName == null) {
     flutterVersionName = '1.0'
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// FIX: Baca keystore dari android/key.properties (jangan di-commit ke Git!)
+// Buat file android/key.properties berisi:
+//   storePassword=<password_keystore>
+//   keyPassword=<password_key>
+//   keyAlias=<alias_key>
+//   storeFile=<path_absolut_ke_.jks>
+// ─────────────────────────────────────────────────────────────────────────────
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file('key.properties')
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withReader('UTF-8') { reader ->
+        keystoreProperties.load(reader)
+    }
+}
+
 android {
     namespace "com.syncboard.mobile"
-    compileSdk 37
+    compileSdk 36
     ndkVersion flutter.ndkVersion
 
     compileOptions {
@@ -48,11 +64,37 @@ android {
         versionName flutterVersionName
     }
 
-    buildTypes {
+    signingConfigs {
+        // FIX: Gunakan release keystore jika key.properties & file .jks tersedia;
+        //      fallback ke debug keystore untuk build lokal / CI sebelum keystore dibuat.
         release {
+            def storePath = keystoreProperties['storeFile']
+            def storeFileObj = storePath ? file(storePath) : null
+            if (keystorePropertiesFile.exists() && storeFileObj != null && storeFileObj.exists()) {
+                storeFile storeFileObj
+                storePassword keystoreProperties['storePassword']
+                keyAlias keystoreProperties['keyAlias']
+                keyPassword keystoreProperties['keyPassword']
+            } else {
+                // Fallback ke debug signing jika .jks belum dibuat
+                storeFile signingConfigs.debug.storeFile
+                storePassword signingConfigs.debug.storePassword
+                keyAlias signingConfigs.debug.keyAlias
+                keyPassword signingConfigs.debug.keyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
             signingConfig signingConfigs.debug
-            minifyEnabled false
-            shrinkResources false
+        }
+        release {
+            // FIX: Gunakan release signingConfig, bukan debug
+            signingConfig signingConfigs.release
+            // FIX: Aktifkan minifikasi & shrink agar ProGuard rules berlaku
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

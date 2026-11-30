@@ -23,11 +23,25 @@ class _ShareConfirmationDialogState extends ConsumerState<ShareConfirmationDialo
   @override
   void initState() {
     super.initState();
-    _selectedDevice = ref.read(activeDeviceProvider);
+    _selectedDevice = ref.read(activeDeviceProvider).valueOrNull;
+  }
+
+  DeviceItem? _resolveTargetDevice(
+    List<DeviceItem> trustedDevices,
+    DeviceItem? activeDevice,
+  ) {
+    if (trustedDevices.isEmpty) return _selectedDevice ?? activeDevice;
+    final candidate = _selectedDevice ?? activeDevice;
+    if (candidate != null && trustedDevices.any((d) => d.deviceId == candidate.deviceId)) {
+      return trustedDevices.firstWhere((d) => d.deviceId == candidate.deviceId);
+    }
+    return trustedDevices.first;
   }
 
   Future<void> _handleConfirmSend() async {
-    final device = _selectedDevice ?? ref.read(activeDeviceProvider);
+    final trustedDevices = ref.read(trustedDevicesProvider);
+    final activeDevice = ref.read(activeDeviceProvider).valueOrNull;
+    final device = _resolveTargetDevice(trustedDevices, activeDevice);
     if (device == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text("Pilih perangkat desktop tujuan terlebih dahulu.")),
@@ -38,20 +52,39 @@ class _ShareConfirmationDialogState extends ConsumerState<ShareConfirmationDialo
     setState(() => _isSending = true);
 
     try {
+      final notifier = ref.read(transfersProvider.notifier);
+
       if (widget.content.type == SharedContentType.text || widget.content.type == SharedContentType.link) {
         if (widget.content.text != null) {
-          await ref.read(transfersProvider.notifier).sendText(
-                widget.content.text!,
-                targetDeviceId: device.deviceId,
-              );
+          final sent = await notifier.sendText(
+            widget.content.text!,
+            targetDeviceId: device.deviceId,
+          );
+          if (sent.status != TransferStatus.done) {
+            throw StateError("Pengiriman teks ke ${device.name} gagal (${sent.status.label}).");
+          }
         }
       } else if (widget.content.files.isNotEmpty) {
+        if (widget.content.text != null && widget.content.text!.isNotEmpty) {
+          final sentText = await notifier.sendText(
+            widget.content.text!,
+            targetDeviceId: device.deviceId,
+          );
+          if (sentText.status != TransferStatus.done) {
+            throw StateError("Pengiriman teks pendamping gagal (${sentText.status.label}).");
+          }
+        }
         for (final file in widget.content.files) {
-          await ref.read(transfersProvider.notifier).sendFile(
-                file,
-                targetDeviceId: device.deviceId,
-                isPhoto: widget.content.type == SharedContentType.photo,
-              );
+          final sentFile = await notifier.sendFile(
+            file,
+            targetDeviceId: device.deviceId,
+            isPhoto: widget.content.type == SharedContentType.photo,
+          );
+          if (sentFile.status != TransferStatus.done) {
+            throw StateError(
+              "Pengiriman '${p.basename(file.path)}' ${sentFile.status.label.toLowerCase()}.",
+            );
+          }
         }
       }
 
@@ -75,9 +108,9 @@ class _ShareConfirmationDialogState extends ConsumerState<ShareConfirmationDialo
   Widget build(BuildContext context) {
     final pal = context.palette;
     final trustedDevices = ref.watch(trustedDevicesProvider);
-    final activeDevice = ref.watch(activeDeviceProvider);
+    final activeDevice = ref.watch(activeDeviceProvider).valueOrNull;
 
-    final targetDevice = _selectedDevice ?? activeDevice;
+    final targetDevice = _resolveTargetDevice(trustedDevices, activeDevice);
 
     return AlertDialog(
       backgroundColor: pal.surface,
@@ -153,9 +186,7 @@ class _ShareConfirmationDialogState extends ConsumerState<ShareConfirmationDialo
               )
             else
               DropdownButtonFormField<DeviceItem>(
-                value: targetDevice != null && trustedDevices.any((d) => d.deviceId == targetDevice.deviceId)
-                    ? trustedDevices.firstWhere((d) => d.deviceId == targetDevice.deviceId)
-                    : (trustedDevices.isNotEmpty ? trustedDevices.first : null),
+                initialValue: targetDevice,
                 dropdownColor: pal.surface,
                 decoration: InputDecoration(
                   filled: true,
@@ -225,6 +256,12 @@ class _ShareConfirmationDialogState extends ConsumerState<ShareConfirmationDialo
 
       case SharedContentType.photo:
       case SharedContentType.file:
+        if (widget.content.files.isEmpty) {
+          return Text(
+            "Tidak ada berkas yang dipilih",
+            style: TextStyle(fontSize: 13, color: pal.textMuted),
+          );
+        }
         final firstFile = widget.content.files.first;
         final count = widget.content.files.length;
         return Row(

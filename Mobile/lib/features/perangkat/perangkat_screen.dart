@@ -13,7 +13,7 @@ class PerangkatScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
     final trustedDevices = ref.watch(trustedDevicesProvider);
-    final activeDevice = ref.watch(activeDeviceProvider);
+    final activeDevice = ref.watch(activeDeviceProvider).valueOrNull;
     final connectionStatus = ref.watch(connectionStatusProvider);
     final connectionManager = ref.watch(connectionManagerProvider);
 
@@ -128,7 +128,7 @@ class PerangkatScreen extends ConsumerWidget {
                   onRename: () => _showRenameDialog(context, ref, device),
                   onDisconnect: () async {
                     await connectionManager.disconnect();
-                    ref.read(activeDeviceProvider.notifier).state = null;
+                    ref.read(activeDeviceProvider.notifier).setDevice(null);
                     ref.read(connectionStatusProvider.notifier).state = ConnectionStatus.disconnected;
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -137,7 +137,7 @@ class PerangkatScreen extends ConsumerWidget {
                     }
                   },
                   onConnect: () async {
-                    ref.read(activeDeviceProvider.notifier).state = device;
+                    ref.read(activeDeviceProvider.notifier).setDevice(device);
                     await connectionManager.connectToDevice(device);
                   },
                   onUnpair: () => _confirmUnpair(context, ref, device),
@@ -267,8 +267,8 @@ class PerangkatScreen extends ConsumerWidget {
               final newName = controller.text.trim();
               if (newName.isNotEmpty) {
                 ref.read(trustedDevicesProvider.notifier).rename(device.deviceId, newName);
-                if (ref.read(activeDeviceProvider)?.deviceId == device.deviceId) {
-                  ref.read(activeDeviceProvider.notifier).state = device.copyWith(name: newName);
+                if (ref.read(activeDeviceProvider).valueOrNull?.deviceId == device.deviceId) {
+                  ref.read(activeDeviceProvider.notifier).setDevice(device.copyWith(name: newName));
                 }
               }
               Navigator.pop(ctx);
@@ -304,8 +304,8 @@ class PerangkatScreen extends ConsumerWidget {
             onPressed: () async {
               await ref.read(connectionManagerProvider).unpairDevice(device.deviceId);
               ref.read(trustedDevicesProvider.notifier).unpair(device.deviceId);
-              if (ref.read(activeDeviceProvider)?.deviceId == device.deviceId) {
-                ref.read(activeDeviceProvider.notifier).state = null;
+              if (ref.read(activeDeviceProvider).valueOrNull?.deviceId == device.deviceId) {
+                ref.read(activeDeviceProvider.notifier).setDevice(null);
                 ref.read(connectionStatusProvider.notifier).state = ConnectionStatus.disconnected;
               }
               if (context.mounted) {
