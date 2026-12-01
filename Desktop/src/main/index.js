@@ -52,6 +52,9 @@ if (!gotTheLock) {
     } catch {}
 
     const iconCandidates = [
+      path.join(__dirname, 'assets/icon.png'),
+      path.join(__dirname, '../../src/main/assets/icon.png'),
+      path.join(__dirname, '../../build/icon.png'),
       path.join(__dirname, '../renderer/src/assets/logo.png'),
       path.join(__dirname, '../../src/renderer/src/assets/logo.png'),
       path.join(__dirname, '../../dist/renderer/assets/logo.png'),

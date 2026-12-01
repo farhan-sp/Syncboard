@@ -421,8 +421,8 @@ export const App: React.FC = () => {
       <aside className="w-64 bg-bg-sidebar border-r border-border flex flex-col p-5 shrink-0 select-none">
         {/* Brand */}
         <div className="flex items-center gap-3 mb-6 px-1">
-          <div className="w-10 h-10 rounded-2xl bg-[#282828] border border-border flex items-center justify-center font-bold shrink-0 shadow-sm overflow-hidden p-1.5">
-            <img src={logoImg} alt="SyncBoard Logo" className="w-full h-full object-contain" />
+          <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-sm overflow-hidden">
+            <img src={logoImg} alt="SyncBoard Logo" className="w-full h-full object-cover" />
           </div>
           <div>
             <h1 className="font-bold text-base tracking-tight text-text">

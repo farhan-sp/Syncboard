@@ -1,4 +1,6 @@
 const { Tray, Menu, nativeImage } = require('electron');
+const path = require('path');
+const fs = require('fs');
 
 let tray = null;
 
@@ -59,15 +61,28 @@ function updateTrayMenu(mainWindow, onQuit) {
   tray.setContextMenu(contextMenu);
 }
 
+function resolveTrayIcon() {
+  const candidates = [
+    path.join(__dirname, 'assets/tray-icon.png'),
+    path.join(__dirname, '../../src/main/assets/tray-icon.png'),
+    path.join(__dirname, 'assets/icon.png'),
+    path.join(__dirname, '../../build/icon.png'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      const img = nativeImage.createFromPath(candidate);
+      if (!img.isEmpty()) {
+        return img.resize({ width: 22, height: 22 });
+      }
+    }
+  }
+  return nativeImage.createEmpty();
+}
+
 function setupTray(mainWindow, onQuit) {
   if (tray) return tray;
 
-  const icon = nativeImage.createFromBuffer(
-    Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAZElEQVQ4T2NkoBAwUqifYdQAYgz4//8/AxZ1DEyMTChyTFCMzQA0uQxUgzYwMDAwMLIxMhKnGBuACRhGFtCEhSEqGFiJdQA+v5DjyEKYkYyMjAx4XUHOu5R4nxgDkL0OM0yJ9wEAAZon2jI6p4AAAAAASUVORK5CYII=',
-      'base64'
-    )
-  );
+  const icon = resolveTrayIcon();
 
   tray = new Tray(icon);
   tray.setToolTip('SyncBoard Desktop - Lokal Wi-Fi P2P');

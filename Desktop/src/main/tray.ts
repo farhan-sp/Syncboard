@@ -1,4 +1,6 @@
 import { Tray, Menu, nativeImage, BrowserWindow } from 'electron';
+import path from 'path';
+import fs from 'fs';
 import { getIslandWindow, isIslandVisible, setIslandVisibility } from './island';
 import * as db from './db';
 
@@ -50,15 +52,28 @@ export function updateTrayMenu(mainWindow: BrowserWindow, onQuit: () => void) {
   tray.setContextMenu(contextMenu);
 }
 
+function resolveTrayIcon() {
+  const candidates = [
+    path.join(__dirname, 'assets/tray-icon.png'),
+    path.join(__dirname, '../../src/main/assets/tray-icon.png'),
+    path.join(__dirname, 'assets/icon.png'),
+    path.join(__dirname, '../../build/icon.png'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      const img = nativeImage.createFromPath(candidate);
+      if (!img.isEmpty()) {
+        return img.resize({ width: 22, height: 22 });
+      }
+    }
+  }
+  return nativeImage.createEmpty();
+}
+
 export function setupTray(mainWindow: BrowserWindow, onQuit: () => void) {
   if (tray) return tray;
 
-  const icon = nativeImage.createFromBuffer(
-    Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAZElEQVQ4T2NkoBAwUqifYdQAYgz4//8/AxZ1DEyMTChyTFCMzQA0uQxUgzYwMDAwMLIxMhKnGBuACRhGFtCEhSEqGFiJdQA+v5DjyEKYkYyMjAx4XUHOu5R4nxgDkL0OM0yJ9wEAAZon2jI6p4AAAAAASUVORK5CYII=',
-      'base64'
-    )
-  );
+  const icon = resolveTrayIcon();
 
   tray = new Tray(icon);
   tray.setToolTip('SyncBoard Desktop - Lokal Wi-Fi P2P');

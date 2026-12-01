@@ -51,7 +51,8 @@
     "appId": "com.syncboard.desktop",
     "productName": "SyncBoard",
     "directories": {
-      "output": "dist-package"
+      "output": "dist-package",
+      "buildResources": "build"
     },
     "files": [
       "dist/**/*",
@@ -61,10 +62,12 @@
       "package.json"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": ["nsis", "portable"],
       "signAndEditExecutable": false
     },
     "linux": {
+      "icon": "build/icon.png",
       "target": ["AppImage"],
       "category": "Network",
       "maintainer": "SyncBoard Team <support@syncboard.local>"
