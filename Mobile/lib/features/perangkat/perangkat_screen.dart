@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/connection/connection_provider.dart';
 import '../../core/db/models.dart';
+import '../../core/transfers/transfers_provider.dart';
 import '../../shared/theme/app_theme.dart';
 import '../../shared/widgets/device_card.dart';
 
@@ -18,6 +19,7 @@ class PerangkatScreen extends ConsumerWidget {
     final connectionManager = ref.watch(connectionManagerProvider);
 
     final isConnected = connectionStatus == ConnectionStatus.connected;
+    final hasPairedDevice = trustedDevices.isNotEmpty || activeDevice != null;
 
     return Scaffold(
       backgroundColor: p.chatBg,
@@ -34,30 +36,31 @@ class PerangkatScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          // "Pasangkan Perangkat Baru" Button matching Desktop CTA
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: p.accent,
-              foregroundColor: p.onAccent,
-              padding: const EdgeInsets.symmetric(vertical: 15),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          // "Pasangkan Perangkat Baru" Button matching Desktop CTA (hidden when already paired)
+          if (!hasPairedDevice) ...[
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: p.accent,
+                foregroundColor: p.onAccent,
+                padding: const EdgeInsets.symmetric(vertical: 15),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+              icon: const Icon(Icons.qr_code_scanner_rounded, size: 20),
+              label: const Text(
+                "Pasangkan Perangkat Baru",
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+              ),
+              onPressed: () => context.push('/pasangkan'),
             ),
-            icon: const Icon(Icons.qr_code_scanner_rounded, size: 20),
-            label: const Text(
-              "Pasangkan Perangkat Baru",
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-            ),
-            onPressed: () => context.push('/pasangkan'),
-          ),
-
-          const SizedBox(height: 22),
+            const SizedBox(height: 22),
+          ],
 
           // Header: Perangkat Tepercaya
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                "Daftar Perangkat Tepercaya (${trustedDevices.length})",
+                "Perangkat Terpasang (${trustedDevices.length}/1)",
                 style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: p.text),
               ),
               if (activeDevice != null)
@@ -126,21 +129,11 @@ class PerangkatScreen extends ConsumerWidget {
                     isActive: isCurrentDevice && isConnected,
                   ),
                   onRename: () => _showRenameDialog(context, ref, device),
-                  onDisconnect: () async {
-                    await connectionManager.disconnect();
-                    ref.read(activeDeviceProvider.notifier).setDevice(null);
-                    ref.read(connectionStatusProvider.notifier).state = ConnectionStatus.disconnected;
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text("Koneksi ke ${device.name} diputuskan")),
-                      );
-                    }
-                  },
+                  onDisconnect: () => _confirmUnpair(context, ref, device),
                   onConnect: () async {
                     ref.read(activeDeviceProvider.notifier).setDevice(device);
                     await connectionManager.connectToDevice(device);
                   },
-                  onUnpair: () => _confirmUnpair(context, ref, device),
                 ),
               );
             }),
@@ -286,9 +279,9 @@ class PerangkatScreen extends ConsumerWidget {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text("Hapus Pasangan Perangkat?"),
+        title: const Text("Putuskan Perangkat?"),
         content: Text(
-          "Kunci enkripsi aman dan status kepercayaan untuk '${device.name}' akan dihapus secara permanen dari penyimpanan aman perangkat ini.",
+          "Memutuskan '${device.name}' akan memutus koneksi dan menghapus pasangan serta seluruh riwayat transfer di kedua perangkat (berkas yang sudah tersimpan di disk tetap aman).",
         ),
         actions: [
           OutlinedButton(
@@ -302,20 +295,27 @@ class PerangkatScreen extends ConsumerWidget {
               side: BorderSide(color: p.dangerBorder, width: 1),
             ),
             onPressed: () async {
-              await ref.read(connectionManagerProvider).unpairDevice(device.deviceId);
-              ref.read(trustedDevicesProvider.notifier).unpair(device.deviceId);
-              if (ref.read(activeDeviceProvider).valueOrNull?.deviceId == device.deviceId) {
-                ref.read(activeDeviceProvider.notifier).setDevice(null);
-                ref.read(connectionStatusProvider.notifier).state = ConnectionStatus.disconnected;
-              }
+              await ref.read(connectionManagerProvider).unpairAndClearAll(
+                    deviceId: device.deviceId,
+                    notifyPeer: true,
+                    reason: 'Diputuskan oleh ponsel',
+                  );
+              ref.read(trustedDevicesProvider.notifier).clearLocalState();
+              ref.read(activeDeviceProvider.notifier).setDevice(null);
+              ref.read(transfersProvider.notifier).clearLocalState();
+              ref.read(connectionStatusProvider.notifier).state = ConnectionStatus.disconnected;
               if (context.mounted) {
                 Navigator.pop(ctx);
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text("Pasangan ${device.name} telah dihapus")),
+                  SnackBar(
+                    content: Text(
+                      "Koneksi ${device.name} diputuskan dan seluruh riwayat telah dihapus",
+                    ),
+                  ),
                 );
               }
             },
-            child: const Text("Hapus Pasangan"),
+            child: const Text("Putuskan"),
           ),
         ],
       ),

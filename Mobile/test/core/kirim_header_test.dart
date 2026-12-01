@@ -35,6 +35,8 @@ class _FakeConnectionManager extends Fake implements ConnectionManager {
   Stream<dynamic> get messageStream => const Stream.empty();
   @override
   Stream<ConnectionStatus> get statusStream => const Stream.empty();
+  @override
+  Stream<String> get peerUnpairedStream => const Stream.empty();
 }
 
 class _FakeActiveDeviceNotifier extends ActiveDeviceNotifier {

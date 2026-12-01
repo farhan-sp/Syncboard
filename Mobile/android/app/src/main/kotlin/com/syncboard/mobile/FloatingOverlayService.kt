@@ -1276,7 +1276,9 @@ class FloatingOverlayService : Service() {
         container.addView(title)
         container.addView(subtitle)
         container.addView(openAppBtn)
-        container.addView(qrBtn)
+        if (state.activeDeviceName.isNullOrBlank()) {
+            container.addView(qrBtn)
+        }
         scroll.addView(container)
         return scroll
     }
@@ -1324,22 +1326,6 @@ class FloatingOverlayService : Service() {
             layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
         }
         attachBtn.addView(attachIcon)
-
-        // Scan QR button -> opens MainActivity /pasangkan
-        val qrBtn = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(34))
-            contentDescription = "Pindai QR Pasangan"
-            setOnClickListener {
-                deactivateTextInputFocus()
-                FloatingOverlayBridge.openMainApp(this@FloatingOverlayService, "/pasangkan")
-            }
-        }
-        val qrIcon = ImageView(this).apply {
-            setImageResource(R.drawable.ic_overlay_qr)
-            setColorFilter(palette.textMuted)
-            layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
-        }
-        qrBtn.addView(qrIcon)
 
         // Text input with dynamic FLAG_NOT_FOCUSABLE keyboard management
         val editText = OverlayEditText(this).apply {
@@ -1410,7 +1396,6 @@ class FloatingOverlayService : Service() {
         updateSendButtonAppearance(initialDraft.isNotEmpty())
 
         inputBox.addView(attachBtn)
-        inputBox.addView(qrBtn)
         inputBox.addView(editText)
         inputBox.addView(sendContainer)
         composerPad.addView(inputBox)

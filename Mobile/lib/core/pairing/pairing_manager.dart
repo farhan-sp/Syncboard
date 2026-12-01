@@ -23,6 +23,16 @@ class PairingRejectedException implements Exception {
   String toString() => message;
 }
 
+class AlreadyPairedException implements Exception {
+  final String message;
+  AlreadyPairedException([
+    this.message =
+        "Perangkat sudah terhubung ke desktop lain. Putuskan perangkat terlebih dahulu sebelum memasangkan perangkat baru.",
+  ]);
+  @override
+  String toString() => message;
+}
+
 class PairingSession {
   final QrPayload qrPayload;
   final String verificationCode;
@@ -46,11 +56,26 @@ class PairingSession {
 class PairingManager {
   final ISecureStorageService secureStorage;
   final DatabaseService databaseService;
+  final Future<bool> Function()? hasPairedDeviceOverride;
 
   PairingManager({
     required this.secureStorage,
     required this.databaseService,
+    this.hasPairedDeviceOverride,
   });
+
+  Future<bool> _hasPairedDevice() async {
+    if (hasPairedDeviceOverride != null) {
+      return await hasPairedDeviceOverride!();
+    }
+    try {
+      final existing = await databaseService.getAllDevices();
+      return existing.isNotEmpty;
+    } catch (_) {
+      // Headless unit test environments without sqflite factory initialized
+      return false;
+    }
+  }
 
   /// Initiates pairing handshake with desktop:
   /// 1. Validates QR expiration & version
@@ -68,6 +93,9 @@ class PairingManager {
     }
     if (qr.isExpired) {
       throw QrExpiredException();
+    }
+    if (await _hasPairedDevice()) {
+      throw AlreadyPairedException();
     }
 
     // 2. Phone identity
@@ -138,6 +166,7 @@ class PairingManager {
                 isActive: true,
               );
 
+              await databaseService.clearAllDevices();
               await databaseService.saveDevice(device);
               await databaseService.setActiveDevice(device.deviceId);
 

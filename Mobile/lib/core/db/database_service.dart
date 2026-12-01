@@ -206,6 +206,11 @@ class DatabaseService {
     );
   }
 
+  Future<void> clearAllDevices() async {
+    final db = await database;
+    await db.delete('devices');
+  }
+
   // --- Transfers Operations ---
 
   Future<void> saveTransfer(TransferItem item) async {

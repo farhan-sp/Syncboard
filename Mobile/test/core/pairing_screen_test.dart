@@ -35,6 +35,9 @@ class _FakeConnectionManager extends Fake implements ConnectionManager {
   Stream<ConnectionStatus> get statusStream => const Stream.empty();
 
   @override
+  Stream<String> get peerUnpairedStream => const Stream.empty();
+
+  @override
   ConnectionStatus get status => ConnectionStatus.disconnected;
 
   @override

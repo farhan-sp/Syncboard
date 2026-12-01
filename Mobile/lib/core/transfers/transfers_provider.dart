@@ -129,6 +129,7 @@ final Provider<RetentionCleanupService> retentionCleanupServiceProvider =
 final StateNotifierProvider<TransfersNotifier, List<TransferItem>> transfersProvider =
     StateNotifierProvider<TransfersNotifier, List<TransferItem>>((ref) {
   final dbService = ref.watch(databaseServiceProvider);
+  final connManager = ref.watch(connectionManagerProvider);
   final textManager = ref.watch(textTransferManagerProvider);
   final fileManager = ref.watch(fileTransferManagerProvider);
 
@@ -150,6 +151,13 @@ final StateNotifierProvider<TransfersNotifier, List<TransferItem>> transfersProv
       ref.read(pinnedOrderProvider.notifier).clear();
     },
   );
+
+  try {
+    final unpairSub = connManager.peerUnpairedStream.listen((_) {
+      notifier.clearLocalState();
+    });
+    ref.onDispose(unpairSub.cancel);
+  } catch (_) {}
 
   notifier.loadInitialTransfers();
   return notifier;
@@ -286,6 +294,11 @@ class TransfersNotifier extends StateNotifier<List<TransferItem>> {
   Future<void> clearAll() async {
     onAllCleared?.call();
     await dbService.clearAllTransfers();
+    state = [];
+  }
+
+  void clearLocalState() {
+    onAllCleared?.call();
     state = [];
   }
 

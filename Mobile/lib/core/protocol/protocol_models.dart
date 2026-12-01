@@ -343,3 +343,24 @@ class TransferCancelMessage {
         'id': id,
       };
 }
+
+class DeviceUnpairMessage {
+  final String type;
+  final String? reason;
+
+  DeviceUnpairMessage({
+    this.type = ProtocolConstants.typeDeviceUnpair,
+    this.reason,
+  });
+
+  factory DeviceUnpairMessage.fromJson(Map<String, dynamic> json) =>
+      DeviceUnpairMessage(
+        type: json['type'] as String? ?? ProtocolConstants.typeDeviceUnpair,
+        reason: json['reason'] as String?,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'type': type,
+        if (reason != null) 'reason': reason,
+      };
+}

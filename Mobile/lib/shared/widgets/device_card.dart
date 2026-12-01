@@ -153,29 +153,29 @@ class DeviceCard extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                if (device.isActive && onDisconnect != null)
-                  _DeviceActionButton(
-                    icon: Icons.link_off_rounded,
-                    label: "Putuskan",
-                    isDanger: true,
-                    onTap: onDisconnect!,
-                  )
-                else if (!device.isActive && onConnect != null)
+                if (!device.isActive && onConnect != null) ...[
                   _DeviceActionButton(
                     icon: Icons.wifi_rounded,
                     label: "Hubungkan",
                     isPrimary: true,
                     onTap: onConnect!,
                   ),
-                if (onUnpair != null) ...[
                   const SizedBox(width: 8),
+                ],
+                if (onDisconnect != null)
                   _DeviceActionButton(
-                    icon: Icons.delete_outline_rounded,
-                    label: "Hapus Pasangan",
+                    icon: Icons.link_off_rounded,
+                    label: "Putuskan",
+                    isDanger: true,
+                    onTap: onDisconnect!,
+                  )
+                else if (onUnpair != null)
+                  _DeviceActionButton(
+                    icon: Icons.link_off_rounded,
+                    label: "Putuskan",
                     isDanger: true,
                     onTap: onUnpair!,
                   ),
-                ],
               ],
             ),
           ],

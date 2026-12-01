@@ -78,6 +78,13 @@ class ActiveDeviceNotifier extends AsyncNotifier<DeviceItem?> {
       return _manualDevice;
     }
 
+    try {
+      final sub = connManager.peerUnpairedStream.listen((_) {
+        setDevice(null);
+      });
+      ref.onDispose(sub.cancel);
+    } catch (_) {}
+
     if (active != null && connManager.status == ConnectionStatus.disconnected) {
       // Mulai koneksi secara async tanpa memblokir state awal AsyncData(active),
       // sambil tetap menangkap error agar tidak terjadi unhandled exception.
@@ -108,25 +115,37 @@ class ActiveDeviceNotifier extends AsyncNotifier<DeviceItem?> {
   /// Dipanggil saat pengguna menekan "Putuskan".
   Future<void> disconnect() async {
     final connManager = ref.read(connectionManagerProvider);
-    await connManager.disconnect();
+    await connManager.unpairAndClearAll(
+      notifyPeer: true,
+      reason: 'Diputuskan oleh ponsel',
+    );
     setDevice(null);
   }
 
   /// Dipanggil saat pengguna menghapus pasangan perangkat.
   Future<void> unpair(String deviceId) async {
     final connManager = ref.read(connectionManagerProvider);
-    await connManager.unpairDevice(deviceId);
-    if (state.valueOrNull?.deviceId == deviceId) {
-      setDevice(null);
-    }
+    await connManager.unpairAndClearAll(
+      deviceId: deviceId,
+      notifyPeer: true,
+      reason: 'Diputuskan oleh ponsel',
+    );
+    setDevice(null);
   }
 }
 
 // All trusted paired devices
 final trustedDevicesProvider = StateNotifierProvider<TrustedDevicesNotifier, List<DeviceItem>>((ref) {
   final dbService = ref.watch(databaseServiceProvider);
+  final connManager = ref.watch(connectionManagerProvider);
   final notifier = TrustedDevicesNotifier(dbService);
   notifier.loadDevices();
+  try {
+    final sub = connManager.peerUnpairedStream.listen((_) {
+      notifier.clearLocalState();
+    });
+    ref.onDispose(sub.cancel);
+  } catch (_) {}
   return notifier;
 });
 
@@ -166,9 +185,10 @@ class TrustedDevicesNotifier extends StateNotifier<List<DeviceItem>> {
   }
 
   void addDevice(DeviceItem device) {
-    state = [
-      ...state.where((d) => d.deviceId != device.deviceId),
-      device,
-    ];
+    state = [device];
+  }
+
+  void clearLocalState() {
+    state = [];
   }
 }

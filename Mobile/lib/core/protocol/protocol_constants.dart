@@ -17,6 +17,7 @@ class ProtocolConstants {
   static const String typeAuthOk = "auth.ok";
   static const String typeAuthSuccess = "auth.success";
   static const String typeAuthFailed = "auth.failed";
+  static const String typeAuthRevoked = "auth.revoked";
 
   static const String typeTextSend = "text.send";
   static const String typeTextAck = "text.ack";
@@ -28,8 +29,11 @@ class ProtocolConstants {
   static const String typeFileDone = "file.done";
 
   static const String typeTransferCancel = "transfer.cancel";
+  static const String typeDeviceUnpair = "device.unpair";
   static const String typePing = "ping";
   static const String typePong = "pong";
+
+  static const int wsCloseCodeUnpaired = 4410;
 
   // Binary Frame Header
   static const int binaryHeaderSize = 24; // 16-byte UUID + 8-byte offset

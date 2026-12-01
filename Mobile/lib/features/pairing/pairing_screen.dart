@@ -34,6 +34,7 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
   bool _hasCameraPermission = false;
   bool _isConnecting = false;
   bool _isSheetOpen = false;
+  bool _isCompletingPairing = false;
   String? _errorTitle;
   String? _errorMessage;
 
@@ -48,10 +49,12 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
           secureStorage: ref.read(secureStorageServiceProvider),
           databaseService: ref.read(databaseServiceProvider),
         );
-    if (widget.testQrStream != null) {
+    final alreadyPaired = ref.read(trustedDevicesProvider).isNotEmpty ||
+        ref.read(activeDeviceProvider).valueOrNull != null;
+    if (!alreadyPaired && widget.testQrStream != null) {
       _testQrSub = widget.testQrStream!.listen(_handleScannedQrString);
     }
-    if (widget.requestCameraPermissionOnInit) {
+    if (!alreadyPaired && widget.requestCameraPermissionOnInit) {
       _checkAndRequestCameraPermission();
     }
   }
@@ -139,6 +142,9 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
           : "Kode QR tidak dikenali oleh SyncBoard.";
     } else if (err is PairingRejectedException) {
       title = "Pemasangan Ditolak";
+      message = err.message;
+    } else if (err is AlreadyPairedException) {
+      title = "Sudah Terpasang";
       message = err.message;
     } else if (err is CertificateFingerprintMismatchException) {
       title = "Verifikasi Keamanan Gagal";
@@ -415,6 +421,12 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
                                     final pairedDevice =
                                         await _pairingManager.awaitDesktopApproval(session);
 
+                                    if (mounted) {
+                                      setState(() {
+                                        _isCompletingPairing = true;
+                                      });
+                                    }
+
                                     ref.read(trustedDevicesProvider.notifier).addDevice(pairedDevice);
                                     ref.read(activeDeviceProvider.notifier).setDevice(pairedDevice);
                                     ref.read(connectionManagerProvider).connectToDevice(pairedDevice);
@@ -482,6 +494,67 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final trustedDevices = ref.watch(trustedDevicesProvider);
+    final activeDevice = ref.watch(activeDeviceProvider).valueOrNull;
+    final alreadyPaired = (trustedDevices.isNotEmpty || activeDevice != null) && !_isCompletingPairing;
+
+    if (alreadyPaired) {
+      return Scaffold(
+        backgroundColor: p.chatBg,
+        appBar: AppBar(
+          title: const Text("Pasangkan Perangkat"),
+        ),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    color: p.tile,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: p.border, width: 1),
+                  ),
+                  child: Icon(Icons.qr_code_2_rounded, color: p.iconMuted, size: 32),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  "Perangkat Sudah Terhubung",
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: p.text),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  "Hanya 1 perangkat yang dapat terhubung sekaligus. Putuskan perangkat di menu Perangkat untuk memindai QR baru.",
+                  style: TextStyle(fontSize: 13, color: p.textMuted, height: 1.45),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 20),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: p.accent,
+                    foregroundColor: p.onAccent,
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: () {
+                    if (GoRouter.maybeOf(context) != null) {
+                      context.go('/perangkat');
+                    } else if (Navigator.of(context).canPop()) {
+                      Navigator.of(context).pop();
+                    }
+                  },
+                  child: const Text("Buka Menu Perangkat", style: TextStyle(fontWeight: FontWeight.w600)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(

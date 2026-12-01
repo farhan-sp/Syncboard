@@ -240,10 +240,12 @@ class _KirimScreenState extends ConsumerState<KirimScreen> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final activeDevice = ref.watch(activeDeviceProvider).valueOrNull;
+    final trustedDevices = ref.watch(trustedDevicesProvider);
     final connectionStatus = ref.watch(connectionStatusProvider);
     final transfers = ref.watch(transfersProvider);
 
     final isConnected = connectionStatus == ConnectionStatus.connected && activeDevice != null;
+    final hasPairedDevice = activeDevice != null || trustedDevices.isNotEmpty;
     final isDark = p.brightness == Brightness.dark;
     final statusDotColor = isConnected
         ? const Color(0xFF22C55E)
@@ -343,13 +345,17 @@ class _KirimScreenState extends ConsumerState<KirimScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      "Belum ada perangkat yang terhubung",
+                      hasPairedDevice
+                          ? "Menghubungkan ulang ke ${activeDevice?.name ?? trustedDevices.first.name}..."
+                          : "Belum ada perangkat yang terhubung",
                       style: TextStyle(fontSize: 12, color: p.textMuted),
                     ),
                   ),
                   const SizedBox(width: 8),
                   InkWell(
-                    onTap: () => context.push('/pasangkan'),
+                    onTap: () => hasPairedDevice
+                        ? context.go('/perangkat')
+                        : context.push('/pasangkan'),
                     borderRadius: BorderRadius.circular(10),
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -359,7 +365,7 @@ class _KirimScreenState extends ConsumerState<KirimScreen> {
                         border: Border.all(color: p.controlBorder, width: 1),
                       ),
                       child: Text(
-                        "Pasangkan",
+                        hasPairedDevice ? "Perangkat" : "Pasangkan",
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,

@@ -30,6 +30,7 @@ class SyncBoardApp extends ConsumerStatefulWidget {
 class _SyncBoardAppState extends ConsumerState<SyncBoardApp> with WidgetsBindingObserver {
   StreamSubscription<SharedContent>? _shareSub;
   StreamSubscription<IncomingFileOfferEvent>? _offerSub;
+  StreamSubscription<String>? _peerUnpairedSub;
   final IncomingFileOfferCoordinator _incomingOfferCoordinator = IncomingFileOfferCoordinator();
 
   final List<ProviderSubscription<dynamic>> _overlaySubscriptions = [];
@@ -49,6 +50,24 @@ class _SyncBoardAppState extends ConsumerState<SyncBoardApp> with WidgetsBinding
 
     _initFloatingOverlayBridge();
     _offerSub = ref.read(fileTransferManagerProvider).incomingOfferStream.listen(_handleIncomingFileOffer);
+    _peerUnpairedSub = ref.read(connectionManagerProvider).peerUnpairedStream.listen((_) {
+      if (!mounted) return;
+      ref.read(activeDeviceProvider.notifier).setDevice(null);
+      ref.read(trustedDevicesProvider.notifier).clearLocalState();
+      ref.read(transfersProvider.notifier).clearLocalState();
+      _syncOverlayStateNow();
+
+      final navContext = rootNavigatorKey.currentContext;
+      if (navContext != null && navContext.mounted) {
+        final messenger = ScaffoldMessenger.maybeOf(navContext);
+        messenger?.hideCurrentSnackBar();
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text("Koneksi diputuskan. Pasangan dan seluruh riwayat telah dihapus."),
+          ),
+        );
+      }
+    });
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -94,8 +113,14 @@ class _SyncBoardAppState extends ConsumerState<SyncBoardApp> with WidgetsBinding
       },
       onNavigate: (route) {
         if (route == '/pasangkan') {
-          appRouter.go('/kirim');
-          appRouter.push('/pasangkan');
+          final hasPaired = ref.read(trustedDevicesProvider).isNotEmpty ||
+              ref.read(activeDeviceProvider).valueOrNull != null;
+          if (hasPaired) {
+            appRouter.go('/perangkat');
+          } else {
+            appRouter.go('/kirim');
+            appRouter.push('/pasangkan');
+          }
         } else if (route == '/riwayat' || route == '/perangkat' || route == '/pengaturan') {
           appRouter.go(route);
         } else {
@@ -229,6 +254,7 @@ class _SyncBoardAppState extends ConsumerState<SyncBoardApp> with WidgetsBinding
     FloatingOverlayService.clearHandlers();
     _shareSub?.cancel();
     _offerSub?.cancel();
+    _peerUnpairedSub?.cancel();
     ShareReceiverService.dispose();
     super.dispose();
   }

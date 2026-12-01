@@ -24,6 +24,7 @@ class AuthException implements Exception {
 class ConnectionManager {
   final ISecureStorageService secureStorage;
   final DatabaseService databaseService;
+  final Future<WebSocket> Function(DeviceItem device)? socketConnector;
 
   WebSocket? _webSocket;
   StreamSubscription? _socketSubscription;
@@ -34,6 +35,7 @@ class ConnectionManager {
   ConnectionStatus _status = ConnectionStatus.disconnected;
   String? _lastError;
   bool _manualDisconnect = false;
+  bool _isUnpairing = false;
   int _reconnectAttempts = 0;
 
   final StreamController<ConnectionStatus> _statusController =
@@ -42,10 +44,13 @@ class ConnectionManager {
       StreamController<String>.broadcast();
   final StreamController<dynamic> _messageController =
       StreamController<dynamic>.broadcast();
+  final StreamController<String> _peerUnpairedController =
+      StreamController<String>.broadcast();
 
   Stream<ConnectionStatus> get statusStream => _statusController.stream;
   Stream<String> get errorStream => _errorController.stream;
   Stream<dynamic> get messageStream => _messageController.stream;
+  Stream<String> get peerUnpairedStream => _peerUnpairedController.stream;
 
   ConnectionStatus get status => _status;
   DeviceItem? get currentDevice => _currentDevice;
@@ -55,6 +60,7 @@ class ConnectionManager {
   ConnectionManager({
     required this.secureStorage,
     required this.databaseService,
+    this.socketConnector,
   });
 
   void _setStatus(ConnectionStatus newStatus) {
@@ -76,11 +82,13 @@ class ConnectionManager {
 
     try {
       // 1. Establish TLS connection with certificate fingerprint pinning
-      final ws = await TlsPinnedClient.connect(
-        host: device.lastHost,
-        port: device.port,
-        expectedFingerprint: device.certFingerprint,
-      );
+      final ws = socketConnector != null
+          ? await socketConnector!(device)
+          : await TlsPinnedClient.connect(
+              host: device.lastHost,
+              port: device.port,
+              expectedFingerprint: device.certFingerprint,
+            );
 
       _webSocket = ws;
 
@@ -160,6 +168,23 @@ class ConnectionManager {
                 return; // Pong heartbeat handled
               }
 
+              // Handle peer-initiated unpair or revoked auth at any stage
+              if (type == ProtocolConstants.typeDeviceUnpair ||
+                  type == ProtocolConstants.typeAuthRevoked) {
+                final reason = json['reason'] as String? ?? 'Diputuskan oleh desktop';
+                if (!isAuthenticated && !completer.isCompleted) {
+                  completer.completeError(AuthException(reason));
+                }
+                unawaited(
+                  unpairAndClearAll(
+                    deviceId: device.deviceId,
+                    notifyPeer: false,
+                    reason: reason,
+                  ),
+                );
+                return;
+              }
+
               // Authentication phase handling
               if (!isAuthenticated) {
                 if (type == ProtocolConstants.typeAuthChallenge) {
@@ -205,6 +230,22 @@ class ConnectionManager {
         }
       },
       onDone: () {
+        final closeCode = ws.closeCode;
+        if (closeCode == ProtocolConstants.wsCloseCodeUnpaired || closeCode == 4401) {
+          if (!isAuthenticated && !completer.isCompleted) {
+            completer.completeError(
+              AuthException("Perangkat telah diputuskan oleh desktop."),
+            );
+          }
+          unawaited(
+            unpairAndClearAll(
+              deviceId: device.deviceId,
+              notifyPeer: false,
+              reason: 'Diputuskan oleh desktop',
+            ),
+          );
+          return;
+        }
         if (!isAuthenticated && !completer.isCompleted) {
           completer.completeError(Exception("Koneksi ditutup oleh desktop saat autentikasi."));
         } else {
@@ -278,29 +319,89 @@ class ConnectionManager {
       _webSocket?.close();
     } catch (_) {}
     _webSocket = null;
+    unawaited(ForegroundServiceManager.stopService().catchError((_) {}));
+  }
+
+  /// Explicit bi-directional disconnect/unpair + full transfer history wipe.
+  Future<void> unpairAndClearAll({
+    String? deviceId,
+    bool notifyPeer = true,
+    String reason = 'Diputuskan oleh ponsel',
+  }) async {
+    if (_isUnpairing) return;
+    _isUnpairing = true;
+
     try {
-      ForegroundServiceManager.stopService();
-    } catch (_) {}
-  }
+      _manualDisconnect = true;
+      _cancelReconnectTimer();
 
-  /// User action: "Putuskan" (Disconnect)
-  Future<void> disconnect() async {
-    _manualDisconnect = true;
-    _cancelReconnectTimer();
-    _closeSocket();
-    _setStatus(ConnectionStatus.disconnected);
-    await databaseService.setActiveDevice(null);
-  }
+      final ws = _webSocket;
+      final prevDeviceId = deviceId ?? _currentDevice?.deviceId;
 
-  /// User action: "Hapus Pasangan" (Unpair)
-  /// Revokes trust, removes secret from secure storage, and deletes from SQLite.
-  Future<void> unpairDevice(String deviceId) async {
-    if (_currentDevice?.deviceId == deviceId) {
-      await disconnect();
+      if (notifyPeer && ws != null) {
+        try {
+          ws.add(jsonEncode({
+            'type': ProtocolConstants.typeDeviceUnpair,
+            'reason': reason,
+          }));
+          await Future.delayed(const Duration(milliseconds: 100));
+        } catch (_) {}
+        try {
+          await ws.close(ProtocolConstants.wsCloseCodeUnpaired, reason);
+        } catch (_) {}
+      }
+
+      _closeSocket();
       _currentDevice = null;
+      _setStatus(ConnectionStatus.disconnected);
+
+      final idsToRemove = <String>{};
+      if (prevDeviceId != null && prevDeviceId.isNotEmpty) {
+        idsToRemove.add(prevDeviceId);
+      }
+      try {
+        final existingDevices = await databaseService.getAllDevices();
+        for (final d in existingDevices) {
+          idsToRemove.add(d.deviceId);
+        }
+      } catch (_) {}
+
+      for (final id in idsToRemove) {
+        try {
+          await secureStorage.removeClientSecret(id);
+        } catch (_) {}
+      }
+
+      try {
+        await databaseService.clearAllDevices();
+      } catch (_) {}
+      try {
+        await databaseService.clearAllTransfers();
+      } catch (_) {}
+
+      if (!_peerUnpairedController.isClosed) {
+        _peerUnpairedController.add(reason);
+      }
+    } finally {
+      _isUnpairing = false;
     }
-    await secureStorage.removeClientSecret(deviceId);
-    await databaseService.deleteDevice(deviceId);
+  }
+
+  /// User action: "Putuskan" (Unpair both sides & clear all history)
+  Future<void> disconnect() async {
+    await unpairAndClearAll(
+      notifyPeer: true,
+      reason: 'Diputuskan oleh ponsel',
+    );
+  }
+
+  /// User action: "Hapus Pasangan" (Unpair both sides & clear all history)
+  Future<void> unpairDevice(String deviceId) async {
+    await unpairAndClearAll(
+      deviceId: deviceId,
+      notifyPeer: true,
+      reason: 'Diputuskan oleh ponsel',
+    );
   }
 
   String _translateError(dynamic error) {
@@ -325,5 +426,6 @@ class ConnectionManager {
     _statusController.close();
     _errorController.close();
     _messageController.close();
+    _peerUnpairedController.close();
   }
 }
