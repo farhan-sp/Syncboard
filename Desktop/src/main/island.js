@@ -5,6 +5,7 @@ const db = require('./db');
 const { syncBoardServer } = require('./server');
 const { getLocalIPv4Addresses, getHostIpList } = require('./network');
 const { getOrCreateCertificate } = require('./cert');
+const { gnomeIslandBridge, isSafeExternalUrl } = require('./gnomeIslandBridge');
 
 let islandWindow = null;
 let currentShortcut = null;
@@ -60,8 +61,9 @@ function showWaylandNotification(title, body, onClick) {
 
 function createIslandWindow(getMainWindow) {
   if (isWaylandSession()) {
-    console.log('[SyncBoard Island] Wayland terdeteksi. Island dinonaktifkan otomatis, menggunakan native notification.');
+    console.log('[SyncBoard Island] Wayland terdeteksi. Menjalankan GNOME Shell Island Bridge (fallback ke native notification jika ekstensi belum aktif).');
     isWayland = true;
+    gnomeIslandBridge.start(getMainWindow);
     return null;
   }
 
@@ -307,11 +309,19 @@ function setupIslandIpc(getMainWindow) {
         return false;
 
       case 'openExternal':
-        if (typeof payload?.url === 'string') {
+        if (typeof payload?.url === 'string' && isSafeExternalUrl(payload.url)) {
           shell.openExternal(payload.url);
           return true;
         }
         return false;
+
+      case 'disconnectDevice':
+        if (!payload?.id) throw new Error('Device ID required');
+        return syncBoardServer.disconnectDevice(payload.id);
+
+      case 'removeDevice':
+        if (!payload?.id) throw new Error('Device ID required');
+        return syncBoardServer.removeDevice(payload.id);
 
       case 'openFolder':
         if (typeof payload?.path === 'string') {
@@ -381,10 +391,15 @@ function setupIslandShortcut(customShortcut) {
 }
 
 function toggleIsland() {
-  if (isWayland || !islandWindow || islandWindow.isDestroyed()) return;
-
   const enabled = db.getSetting('islandEnabled', 'true') !== 'false';
   if (!enabled) return;
+
+  if (isWayland) {
+    gnomeIslandBridge.toggle();
+    return;
+  }
+
+  if (!islandWindow || islandWindow.isDestroyed()) return;
 
   if (islandWindow.isVisible()) {
     // Notify renderer to toggle collapsed/expanded
@@ -396,13 +411,25 @@ function toggleIsland() {
 }
 
 function setIslandVisibility(visible) {
-  if (isWayland || !islandWindow || islandWindow.isDestroyed()) return;
+  if (isWayland) {
+    gnomeIslandBridge.setVisibility(visible);
+    return;
+  }
+
+  if (!islandWindow || islandWindow.isDestroyed()) return;
 
   if (visible) {
     islandWindow.showInactive();
   } else {
     islandWindow.hide();
   }
+}
+
+function isIslandVisible() {
+  if (isWayland) {
+    return gnomeIslandBridge.hasConnectedClients() && db.getSetting('islandEnabled', 'true') !== 'false';
+  }
+  return Boolean(islandWindow && !islandWindow.isDestroyed() && islandWindow.isVisible());
 }
 
 function broadcastEvent(channel, payload) {
@@ -413,6 +440,7 @@ function broadcastEvent(channel, payload) {
 
 function broadcastThemeChanged(themeSetting, isDark) {
   broadcastEvent('theme:changed', { theme: themeSetting, isDark });
+  gnomeIslandBridge.broadcastTheme(themeSetting, isDark);
 }
 
 function handleServerActivity(event, data, getMainWindow) {
@@ -424,8 +452,116 @@ function handleServerActivity(event, data, getMainWindow) {
   const textContent = data?.textBody || data?.textContent || '';
   const isUrl = (data?.kind === 'link' || data?.type === 'link') || /^https?:\/\//i.test(textContent);
 
-  // 1. Wayland fallback: native notifications
+  const offerName = data?.name || data?.filename || 'Berkas';
+  let progressInfo = null;
+  if (event === 'event:transfer-progress') {
+    const rec = data?.id ? db.getTransfer(data.id) : null;
+    const filename = data?.filename || rec?.fileName || 'Mentransfer berkas...';
+    const totalBytes = data?.totalBytes || rec?.fileSize || 0;
+    const bytesReceived = data?.bytesReceived || 0;
+    const percent =
+      data?.percent !== undefined
+        ? data.percent
+        : totalBytes > 0
+          ? Math.min(100, Math.round((bytesReceived / totalBytes) * 100))
+          : 0;
+    progressInfo = {
+      filename,
+      deviceName: data?.deviceName || rec?.deviceName || 'Perangkat',
+      bytesReceived,
+      totalBytes,
+      percent,
+    };
+  }
+
+  // 1. Wayland: GNOME Shell Extension Bridge or fallback native notifications
   if (isWayland) {
+    if (gnomeIslandBridge.hasConnectedClients()) {
+      if (event === 'event:device-status') {
+        gnomeIslandBridge.broadcastDevices(data);
+        return;
+      }
+
+      if (event === 'event:transfer-update') {
+        const freshTransfer = data?.id ? db.getTransfer(data.id) : null;
+        gnomeIslandBridge.broadcastTransfers(freshTransfer || data);
+
+        if (isCompleted && isIncoming && isTextOrLink && textContent) {
+          try {
+            clipboard.writeText(textContent);
+            gnomeIslandBridge.sendClipboardFlash();
+          } catch (err) {
+            console.error('[SyncBoard Island] Gagal auto-copy ke clipboard di Wayland:', err);
+          }
+
+          if (enabled) {
+            gnomeIslandBridge.sendActivity({
+              id: data.id,
+              type: isUrl ? 'link_received' : 'text_received',
+              deviceName: freshTransfer?.deviceName || data.deviceName || 'Perangkat',
+              text: textContent,
+              isUrl,
+              title: isUrl ? 'Tautan' : 'Teks',
+              createdAt: Date.now(),
+            });
+          }
+        }
+
+        if (enabled) {
+          if (isCompleted) {
+            gnomeIslandBridge.sendActivityUpdate({
+              id: data.id,
+              status: 'done',
+              progress: 100,
+              timeoutMs: 3000,
+            });
+          } else if (
+            data?.status === 'failed' ||
+            data?.status === 'cancelled' ||
+            data?.status === 'Gagal' ||
+            data?.status === 'Dibatalkan'
+          ) {
+            gnomeIslandBridge.sendActivityUpdate({
+              id: data.id,
+              status: 'failed',
+              timeoutMs: 6000,
+            });
+          }
+        }
+        return;
+      }
+
+      if (event === 'event:file-offer' && enabled) {
+        gnomeIslandBridge.sendActivity({
+          id: data.offerId || data.id,
+          offerId: data.offerId || data.id,
+          type: 'file_offer',
+          deviceName: data.deviceName || 'Perangkat',
+          filename: offerName,
+          size: data.size || 0,
+          createdAt: Date.now(),
+        });
+        return;
+      }
+
+      if (event === 'event:transfer-progress' && enabled && progressInfo) {
+        gnomeIslandBridge.sendActivity({
+          id: data.id,
+          type: 'transfer_progress',
+          filename: progressInfo.filename,
+          deviceName: progressInfo.deviceName,
+          bytesReceived: progressInfo.bytesReceived,
+          totalBytes: progressInfo.totalBytes,
+          percent: progressInfo.percent,
+          status: 'active',
+          createdAt: Date.now(),
+        });
+        return;
+      }
+
+      return;
+    }
+
     if (!enabled) return;
     const mainWin = getMainWindow ? getMainWindow() : null;
     const openApp = () => {
@@ -458,7 +594,7 @@ function handleServerActivity(event, data, getMainWindow) {
     } else if (event === 'event:file-offer') {
       showWaylandNotification(
         'Tawaran Berkas Masuk',
-        `${data.filename || data.name} (${data.size ? Math.round(data.size / 1024) + ' KB' : ''}) dari ${data.deviceName || 'Perangkat'}`,
+        `${offerName} (${data.size ? Math.round(data.size / 1024) + ' KB' : ''}) dari ${data.deviceName || 'Perangkat'}`,
         openApp
       );
     }
@@ -523,7 +659,7 @@ function handleServerActivity(event, data, getMainWindow) {
       id: data.offerId || data.id,
       type: 'file_offer',
       deviceName: data.deviceName || 'Perangkat',
-      filename: data.filename || 'Berkas',
+      filename: offerName,
       size: data.size || 0,
       timestamp: Date.now(),
       rawOffer: data,
@@ -535,11 +671,11 @@ function handleServerActivity(event, data, getMainWindow) {
     const activity = {
       id: data.id,
       type: 'progress',
-      filename: data.filename || 'Mentransfer berkas...',
-      deviceName: data.deviceName || 'Perangkat',
-      bytesReceived: data.bytesReceived || 0,
-      totalBytes: data.totalBytes || 1,
-      percent: data.percent || (data.totalBytes ? Math.round((data.bytesReceived / data.totalBytes) * 100) : 0),
+      filename: progressInfo ? progressInfo.filename : (data.filename || 'Mentransfer berkas...'),
+      deviceName: progressInfo ? progressInfo.deviceName : (data.deviceName || 'Perangkat'),
+      bytesReceived: progressInfo ? progressInfo.bytesReceived : (data.bytesReceived || 0),
+      totalBytes: progressInfo ? (progressInfo.totalBytes || 1) : (data.totalBytes || 1),
+      percent: progressInfo ? progressInfo.percent : (data.percent || (data.totalBytes ? Math.round((data.bytesReceived / data.totalBytes) * 100) : 0)),
       timestamp: Date.now(),
     };
     if (enabled && !islandWindow.isVisible()) islandWindow.showInactive();
@@ -555,6 +691,7 @@ function getIslandWindow() {
 }
 
 function destroyIsland() {
+  gnomeIslandBridge.stop();
   if (currentShortcut) {
     globalShortcut.unregister(currentShortcut);
     currentShortcut = null;
@@ -568,6 +705,7 @@ function destroyIsland() {
 module.exports = {
   createIslandWindow,
   getIslandWindow,
+  isIslandVisible,
   setupIslandShortcut,
   toggleIsland,
   setIslandVisibility,

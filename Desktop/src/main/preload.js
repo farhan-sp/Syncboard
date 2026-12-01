@@ -74,4 +74,16 @@ contextBridge.exposeInMainWorld('syncboard', {
     ipcRenderer.on('event:transfer-progress', subscription);
     return () => ipcRenderer.removeListener('event:transfer-progress', subscription);
   },
+
+  onOpenPairingModal: (callback) => {
+    const subscription = () => callback();
+    ipcRenderer.on('event:open-pairing-modal', subscription);
+    return () => ipcRenderer.removeListener('event:open-pairing-modal', subscription);
+  },
+
+  onSettingsUpdate: (callback) => {
+    const subscription = (_event, data) => callback(data);
+    ipcRenderer.on('settings:update', subscription);
+    return () => ipcRenderer.removeListener('settings:update', subscription);
+  },
 });

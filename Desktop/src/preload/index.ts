@@ -114,6 +114,18 @@ const api = {
     ipcRenderer.on('event:transfer-progress', subscription);
     return () => ipcRenderer.removeListener('event:transfer-progress', subscription);
   },
+
+  onOpenPairingModal: (callback: () => void) => {
+    const subscription = () => callback();
+    ipcRenderer.on('event:open-pairing-modal', subscription);
+    return () => ipcRenderer.removeListener('event:open-pairing-modal', subscription);
+  },
+
+  onSettingsUpdate: (callback: (data: { key: string; value: any }) => void) => {
+    const subscription = (_event: any, data: any) => callback(data);
+    ipcRenderer.on('settings:update', subscription);
+    return () => ipcRenderer.removeListener('settings:update', subscription);
+  },
 };
 
 contextBridge.exposeInMainWorld('syncboard', api);

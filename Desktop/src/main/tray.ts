@@ -1,13 +1,16 @@
 import { Tray, Menu, nativeImage, BrowserWindow } from 'electron';
-import { getIslandWindow, setIslandVisibility } from './island';
+import { getIslandWindow, isIslandVisible, setIslandVisibility } from './island';
+import * as db from './db';
 
 let tray: Tray | null = null;
 
 export function updateTrayMenu(mainWindow: BrowserWindow, onQuit: () => void) {
   if (!tray) return;
 
-  const islandWin = getIslandWindow();
-  const isIslandVisible = Boolean(islandWin && !islandWin.isDestroyed() && islandWin.isVisible());
+  const islandVisible =
+    typeof isIslandVisible === 'function'
+      ? isIslandVisible()
+      : Boolean(getIslandWindow() && !getIslandWindow()!.isDestroyed() && getIslandWindow()!.isVisible());
 
   const contextMenu = Menu.buildFromTemplate([
     {
@@ -18,9 +21,16 @@ export function updateTrayMenu(mainWindow: BrowserWindow, onQuit: () => void) {
       },
     },
     {
-      label: isIslandVisible ? 'Sembunyikan Island' : 'Tampilkan Island',
+      label: islandVisible ? 'Sembunyikan Island' : 'Tampilkan Island',
       click: () => {
-        setIslandVisibility(!isIslandVisible);
+        const nextVisible = !islandVisible;
+        try {
+          db.setSetting('islandEnabled', String(nextVisible));
+        } catch {}
+        setIslandVisibility(nextVisible);
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('settings:update', { key: 'islandEnabled', value: nextVisible });
+        }
         updateTrayMenu(mainWindow, onQuit);
       },
     },

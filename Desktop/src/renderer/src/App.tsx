@@ -155,6 +155,18 @@ export const App: React.FC = () => {
       setSecretWarning(data.warning);
     });
 
+    // Listen for open pairing modal trigger (e.g. from GNOME/Dynamic Island)
+    const unsubOpenPair = api.onOpenPairingModal?.(() => {
+      setIsQRModalOpen(true);
+    });
+
+    // Listen for external settings updates (e.g. theme/island toggle from Island or Tray)
+    const unsubSettings = api.onSettingsUpdate?.((data: { key?: string; value?: any }) => {
+      if (data && data.key) {
+        setSettings((prev) => ({ ...prev, [data.key!]: data.value }));
+      }
+    });
+
     return () => {
       unsubPair?.();
       unsubDevice?.();
@@ -162,6 +174,8 @@ export const App: React.FC = () => {
       unsubSecret?.();
       unsubFileOffer?.();
       unsubProgress?.();
+      unsubOpenPair?.();
+      unsubSettings?.();
     };
   }, []);
 

@@ -5,12 +5,16 @@ let tray = null;
 function updateTrayMenu(mainWindow, onQuit) {
   if (!tray) return;
 
-  let isIslandVisible = false;
+  let isIslandVisibleState = false;
   let setIslandVisibility = null;
   try {
     const islandModule = require('./island');
-    const islandWin = islandModule.getIslandWindow();
-    isIslandVisible = Boolean(islandWin && !islandWin.isDestroyed() && islandWin.isVisible());
+    if (typeof islandModule.isIslandVisible === 'function') {
+      isIslandVisibleState = islandModule.isIslandVisible();
+    } else {
+      const islandWin = islandModule.getIslandWindow();
+      isIslandVisibleState = Boolean(islandWin && !islandWin.isDestroyed() && islandWin.isVisible());
+    }
     setIslandVisibility = islandModule.setIslandVisibility;
   } catch {}
 
@@ -23,10 +27,18 @@ function updateTrayMenu(mainWindow, onQuit) {
       },
     },
     {
-      label: isIslandVisible ? 'Sembunyikan Island' : 'Tampilkan Island',
+      label: isIslandVisibleState ? 'Sembunyikan Island' : 'Tampilkan Island',
       click: () => {
+        const nextVisible = !isIslandVisibleState;
+        try {
+          const db = require('./db');
+          db.setSetting('islandEnabled', String(nextVisible));
+        } catch {}
         if (setIslandVisibility) {
-          setIslandVisibility(!isIslandVisible);
+          setIslandVisibility(nextVisible);
+        }
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('settings:update', { key: 'islandEnabled', value: nextVisible });
         }
         updateTrayMenu(mainWindow, onQuit);
       },

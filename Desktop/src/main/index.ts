@@ -8,7 +8,7 @@ import { setupIpcHandlers } from './ipc';
 import { setupTray, destroyTray } from './tray';
 import { secretManager } from './secrets';
 import { syncBoardServer } from './server';
-import { createIslandWindow, destroyIsland, handleServerActivity, broadcastThemeChanged } from './island';
+import { createIslandWindow, destroyIsland, handleServerActivity, broadcastThemeChanged, toggleIsland } from './island';
 
 let mainWindow: BrowserWindow | null = null;
 let isQuitting = false;
@@ -20,7 +20,11 @@ if (!gotTheLock) {
   console.log('[SyncBoard] Another instance is already running. Exiting...');
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
+    if (Array.isArray(argv) && argv.includes('--toggle-island')) {
+      toggleIsland();
+      return;
+    }
     // Focus existing window when a second instance tries to launch
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();

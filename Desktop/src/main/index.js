@@ -8,7 +8,7 @@ const { setupIpcHandlers } = require('./ipc');
 const { setupTray, destroyTray } = require('./tray');
 const { secretManager } = require('./secrets');
 const { syncBoardServer } = require('./server');
-const { createIslandWindow, destroyIsland, handleServerActivity, broadcastThemeChanged } = require('./island');
+const { createIslandWindow, destroyIsland, handleServerActivity, broadcastThemeChanged, toggleIsland } = require('./island');
 
 let mainWindow = null;
 let isQuitting = false;
@@ -20,7 +20,11 @@ if (!gotTheLock) {
   console.log('[SyncBoard] Instansi lain sudah berjalan. Keluar...');
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
+    if (Array.isArray(argv) && argv.includes('--toggle-island')) {
+      toggleIsland();
+      return;
+    }
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();

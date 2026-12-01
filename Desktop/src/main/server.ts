@@ -644,7 +644,7 @@ export class SyncBoardServer {
     return deleted;
   }
 
-  private broadcastDeviceStatus() {
+  broadcastDeviceStatus() {
     const devices = db.getDevices();
     // Update connected status based on active clients
     const activeDeviceIds = new Set<string>();

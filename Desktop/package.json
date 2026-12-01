@@ -12,6 +12,8 @@
     "start:dev": "electron . --no-sandbox",
     "server": "node src/main/start_server.js",
     "test": "node tests/run_tests.js",
+    "install:gnome-ext": "node scripts/install-gnome-ext.js",
+    "uninstall:gnome-ext": "node scripts/install-gnome-ext.js --uninstall",
     "dist:win": "npm run build && node scripts/dist-win.js",
     "dist:linux": "npm run build && electron-builder --linux AppImage"
   },

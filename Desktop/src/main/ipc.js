@@ -94,6 +94,7 @@ function setupIpcHandlers(getMainWindow) {
     const existing = db.getDevice(id);
     if (!existing) return false;
     db.upsertDevice({ ...existing, name: name.trim() });
+    syncBoardServer.broadcastDeviceStatus();
     return true;
   });
 
@@ -114,11 +115,25 @@ function setupIpcHandlers(getMainWindow) {
 
   ipcMain.handle('transfers:delete', async (_event, { id }) => {
     if (!id) throw new Error('Transfer ID required');
-    return db.deleteTransfer(id);
+    const deleted = db.deleteTransfer(id);
+    try {
+      const { gnomeIslandBridge } = require('./gnomeIslandBridge');
+      if (gnomeIslandBridge.hasConnectedClients()) {
+        gnomeIslandBridge.broadcastTransfers(null);
+      }
+    } catch {}
+    return deleted;
   });
 
   ipcMain.handle('transfers:clear-all', async () => {
-    return db.clearAllTransfers();
+    const cleared = db.clearAllTransfers();
+    try {
+      const { gnomeIslandBridge } = require('./gnomeIslandBridge');
+      if (gnomeIslandBridge.hasConnectedClients()) {
+        gnomeIslandBridge.broadcastTransfers(null);
+      }
+    } catch {}
+    return cleared;
   });
 
   ipcMain.handle('transfers:pin', async (_event, { id, pinned }) => {
