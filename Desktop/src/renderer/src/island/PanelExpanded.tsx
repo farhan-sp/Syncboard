@@ -6,13 +6,11 @@ import {
   Copy,
   Check,
   ChevronUp,
-  Laptop,
   Smartphone,
   ExternalLink,
   Sun,
   Moon,
   Monitor,
-  Trash2,
   Unlink,
   Plus,
   RefreshCw,
@@ -261,7 +259,8 @@ export const PanelExpanded: React.FC<PanelExpandedProps> = ({
               </div>
             ) : (
               transfers.slice(0, 10).map((t) => {
-                const isUrl = t.type === 'text' && /^https?:\/\//i.test(t.textContent || '');
+                const isFile = t.kind === 'file' || t.kind === 'photo';
+                const isUrl = t.kind === 'link' || (!isFile && /^https?:\/\//i.test(t.textBody || ''));
                 return (
                   <div
                     key={t.id}
@@ -269,7 +268,7 @@ export const PanelExpanded: React.FC<PanelExpandedProps> = ({
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="w-8 h-8 rounded-lg bg-tile flex items-center justify-center shrink-0">
-                        {t.type === 'file' ? (
+                        {isFile ? (
                           <File className="w-4 h-4 text-text-secondary" />
                         ) : isUrl ? (
                           <LinkIcon className="w-4 h-4 text-accent" />
@@ -279,21 +278,21 @@ export const PanelExpanded: React.FC<PanelExpandedProps> = ({
                       </div>
                       <div className="min-w-0">
                         <div className="text-xs font-medium text-text truncate max-w-[220px]">
-                          {t.type === 'file' ? t.filename : t.textContent}
+                          {isFile ? t.fileName : t.textBody}
                         </div>
                         <div className="text-[10px] text-text-muted flex items-center gap-2">
                           <span>{t.direction === 'incoming' ? 'Masuk' : 'Keluar'}</span>
                           <span>•</span>
-                          <span>{new Date(t.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                          <span>{new Date(t.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                         </div>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       <TransferStatusChip status={t.status as any} size="sm" />
-                      {t.type === 'text' && t.textContent && (
+                      {!isFile && t.textBody && (
                         <button
-                          onClick={() => handleCopyText(t.id, t.textContent!)}
+                          onClick={() => handleCopyText(t.id, t.textBody!)}
                           className="p-1 rounded-md hover:bg-control-hover text-text-muted hover:text-text transition-colors"
                           title="Salin teks"
                         >
@@ -304,9 +303,9 @@ export const PanelExpanded: React.FC<PanelExpandedProps> = ({
                           )}
                         </button>
                       )}
-                      {t.type === 'file' && t.filePath && (
+                      {isFile && t.savedPath && (
                         <button
-                          onClick={() => handleOpenFileLocation(t.filePath!)}
+                          onClick={() => handleOpenFileLocation(t.savedPath!)}
                           className="p-1 rounded-md hover:bg-control-hover text-text-muted hover:text-text transition-colors"
                           title="Buka lokasi berkas"
                         >
@@ -334,15 +333,17 @@ export const PanelExpanded: React.FC<PanelExpandedProps> = ({
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-text-secondary">
-                Perangkat Terpasang ({devices.length})
+                Perangkat Terpasang ({devices.length}/1)
               </span>
-              <button
-                onClick={onOpenPairModal}
-                className="px-2.5 py-1 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-xs font-medium flex items-center gap-1 transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Pasang Baru</span>
-              </button>
+              {devices.length === 0 && (
+                <button
+                  onClick={onOpenPairModal}
+                  className="px-2.5 py-1 rounded-lg bg-accent hover:bg-accent-hover text-on-accent text-xs font-medium flex items-center gap-1 transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Pasang Baru</span>
+                </button>
+              )}
             </div>
 
             <div className="space-y-2">
@@ -355,11 +356,7 @@ export const PanelExpanded: React.FC<PanelExpandedProps> = ({
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-9 h-9 rounded-xl bg-tile flex items-center justify-center shrink-0">
-                        {dev.type === 'desktop' ? (
-                          <Laptop className="w-4 h-4 text-text-secondary" />
-                        ) : (
-                          <Smartphone className="w-4 h-4 text-text-secondary" />
-                        )}
+                        <Smartphone className="w-4 h-4 text-text-secondary" />
                       </div>
                       <div className="min-w-0">
                         <div className="text-xs font-semibold text-text truncate">
@@ -377,22 +374,13 @@ export const PanelExpanded: React.FC<PanelExpandedProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
-                      {isOnline && onDisconnectDevice && (
+                      {(onDisconnectDevice || onRemoveDevice) && (
                         <button
-                          onClick={() => onDisconnectDevice(dev.id)}
-                          className="px-2 py-1 rounded-md text-[11px] text-danger-text hover:bg-danger-bg border border-danger-border transition-colors"
-                          title="Putuskan sambungan"
+                          onClick={() => (onDisconnectDevice ? onDisconnectDevice(dev.id) : onRemoveDevice?.(dev.id))}
+                          className="px-2.5 py-1 rounded-md text-[11px] text-danger-text bg-danger-bg hover:opacity-90 border border-danger-border transition-colors"
+                          title="Putuskan perangkat & hapus riwayat"
                         >
                           Putuskan
-                        </button>
-                      )}
-                      {onRemoveDevice && (
-                        <button
-                          onClick={() => onRemoveDevice(dev.id)}
-                          className="p-1 rounded-md hover:bg-control-hover text-text-muted hover:text-danger-text transition-colors"
-                          title="Hapus perangkat"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       )}
                     </div>

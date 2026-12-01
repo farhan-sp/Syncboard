@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 const QRCode = require('qrcode');
 import { getHostIpList } from './network';
-import { getSetting } from './db';
+import { getSetting, getDevices } from './db';
 import { getOrCreateCertificate } from './cert';
 import { deriveVerificationCode } from '../shared/validation';
 import { PAIRING_EXPIRY_MS } from '../shared/constants';
@@ -14,7 +14,18 @@ class PairingManager {
     return crypto.randomBytes(32).toString('base64url');
   }
 
+  invalidateAllTokens(): void {
+    this.activeTokens.clear();
+  }
+
   async createPairingSession(): Promise<PairingSessionData> {
+    if (getDevices().length > 0) {
+      this.invalidateAllTokens();
+      throw new Error(
+        'Sudah ada perangkat yang terhubung. Putuskan perangkat terlebih dahulu sebelum memasangkan perangkat baru.'
+      );
+    }
+
     // Purge expired tokens
     const now = Date.now();
     for (const [tok, data] of this.activeTokens.entries()) {

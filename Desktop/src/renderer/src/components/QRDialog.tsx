@@ -30,6 +30,7 @@ export const QRDialog: React.FC<Props> = ({
       }
     } catch (err) {
       console.error('Failed to create pairing session:', err);
+      onClose();
     } finally {
       setLoading(false);
     }

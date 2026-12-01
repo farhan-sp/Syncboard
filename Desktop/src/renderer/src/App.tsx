@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   DeviceModel,
   TransferModel,
@@ -46,6 +46,16 @@ export const App: React.FC = () => {
   const [pendingFileOffer, setPendingFileOffer] = useState<PendingFileOffer | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [secretWarning, setSecretWarning] = useState<string | null>(null);
+  const hasPairedDevice = devices.length > 0;
+  const hasPairedDeviceRef = useRef(hasPairedDevice);
+  hasPairedDeviceRef.current = hasPairedDevice;
+
+  useEffect(() => {
+    if (hasPairedDevice) {
+      setIsQRModalOpen(false);
+      setPendingPairRequest(null);
+    }
+  }, [hasPairedDevice]);
 
   // Sync theme with settings (dark, light, or system)
   useEffect(() => {
@@ -112,6 +122,7 @@ export const App: React.FC = () => {
 
     // Listen for incoming pair requests
     const unsubPair = api.onPairRequest?.((data: PendingPairRequest) => {
+      if (hasPairedDeviceRef.current) return;
       setPendingPairRequest(data);
       setIsQRModalOpen(true);
     });
@@ -119,10 +130,14 @@ export const App: React.FC = () => {
     // Listen for device status updates
     const unsubDevice = api.onDeviceStatusChange?.((updatedDevices: DeviceModel[]) => {
       setDevices(updatedDevices);
-      if (activeDevice) {
-        const found = updatedDevices.find((d) => d.id === activeDevice.id);
-        if (found) setActiveDevice(found);
-      }
+      setActiveDevice((prev) => {
+        if (updatedDevices.length === 0) return null;
+        if (prev) {
+          const found = updatedDevices.find((d) => d.id === prev.id);
+          if (found) return found;
+        }
+        return updatedDevices.find((d) => d.status === 'connected') || updatedDevices[0] || null;
+      });
     });
 
     // Listen for transfer updates
@@ -136,6 +151,11 @@ export const App: React.FC = () => {
         }
         return [updatedTransfer, ...prev];
       });
+    });
+
+    // Listen for full transfers wipe (on bi-directional unpair)
+    const unsubTransfersCleared = api.onTransfersCleared?.(() => {
+      setTransfers([]);
     });
 
     // Listen for incoming file offer approval requests
@@ -157,7 +177,9 @@ export const App: React.FC = () => {
 
     // Listen for open pairing modal trigger (e.g. from GNOME/Dynamic Island)
     const unsubOpenPair = api.onOpenPairingModal?.(() => {
-      setIsQRModalOpen(true);
+      if (!hasPairedDeviceRef.current) {
+        setIsQRModalOpen(true);
+      }
     });
 
     // Listen for external settings updates (e.g. theme/island toggle from Island or Tray)
@@ -171,6 +193,7 @@ export const App: React.FC = () => {
       unsubPair?.();
       unsubDevice?.();
       unsubTransfer?.();
+      unsubTransfersCleared?.();
       unsubSecret?.();
       unsubFileOffer?.();
       unsubProgress?.();
@@ -325,7 +348,7 @@ export const App: React.FC = () => {
 
       {/* QR Pairing Dialog */}
       <QRDialog
-        isOpen={isQRModalOpen}
+        isOpen={isQRModalOpen && !hasPairedDevice}
         onClose={() => {
           setIsQRModalOpen(false);
           setPendingPairRequest(null);
@@ -456,16 +479,18 @@ export const App: React.FC = () => {
           })}
         </nav>
 
-        {/* Bottom QR Trigger */}
-        <div className="pt-4 border-t border-divider">
-          <button
-            onClick={() => setIsQRModalOpen(true)}
-            className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-control hover:bg-control-hover active:bg-control-pressed text-accent border border-control-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-bg-sidebar transition-colors"
-          >
-            <QrCode className="w-4 h-4" />
-            <span>Tampilkan QR Pasangan</span>
-          </button>
-        </div>
+        {/* Bottom QR Trigger (only shown when no device is paired) */}
+        {!hasPairedDevice && (
+          <div className="pt-4 border-t border-divider">
+            <button
+              onClick={() => setIsQRModalOpen(true)}
+              className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-control hover:bg-control-hover active:bg-control-pressed text-accent border border-control-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-bg-sidebar transition-colors"
+            >
+              <QrCode className="w-4 h-4" />
+              <span>Tampilkan QR Pasangan</span>
+            </button>
+          </div>
+        )}
       </aside>
 
       {/* Main Content Area */}
@@ -522,18 +547,32 @@ export const App: React.FC = () => {
               );
             }}
             onDisconnectDevice={async (id) => {
-              await (window as any).syncboard?.disconnectDevice(id);
-              const fresh = await (window as any).syncboard?.getDevices();
-              if (fresh) setDevices(fresh);
-            }}
-            onRemoveDevice={async (id) => {
-              if (confirm('Yakin ingin menghapus perangkat ini dan mencabut kepercayaannya?')) {
-                await (window as any).syncboard?.removeDevice(id);
-                setDevices((prev) => prev.filter((d) => d.id !== id));
-                if (activeDevice?.id === id) setActiveDevice(null);
+              if (
+                confirm(
+                  'Memutuskan perangkat akan memutus koneksi, menghapus pasangan, dan menghapus seluruh riwayat transfer di kedua perangkat (berkas yang sudah tersimpan di disk tetap aman). Lanjutkan?'
+                )
+              ) {
+                await (window as any).syncboard?.disconnectDevice(id);
+                setDevices([]);
+                setActiveDevice(null);
+                setTransfers([]);
               }
             }}
-            onOpenPairModal={() => setIsQRModalOpen(true)}
+            onRemoveDevice={async (id) => {
+              if (
+                confirm(
+                  'Memutuskan perangkat akan memutus koneksi, menghapus pasangan, dan menghapus seluruh riwayat transfer di kedua perangkat (berkas yang sudah tersimpan di disk tetap aman). Lanjutkan?'
+                )
+              ) {
+                await (window as any).syncboard?.removeDevice(id);
+                setDevices([]);
+                setActiveDevice(null);
+                setTransfers([]);
+              }
+            }}
+            onOpenPairModal={() => {
+              if (!hasPairedDevice) setIsQRModalOpen(true);
+            }}
           />
         )}
 

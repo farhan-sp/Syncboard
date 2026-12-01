@@ -94,7 +94,7 @@ export const IslandApp: React.FC = () => {
     } else if (prev !== current) {
       const api = (window as any).island;
       if (api?.setBounds) {
-        let stateName = current;
+        let stateName: string = current;
         if (current === 'activity' && state.currentActivity) {
           if (state.currentActivity.type === 'file_offer') stateName = 'file_offer';
           else if (state.currentActivity.type === 'transfer_progress') stateName = 'progress';

@@ -17,6 +17,8 @@ export const PING_TIMEOUT_MS = 30 * 1000; // 30 seconds
 
 export const PAIRING_EXPIRY_MS = 2 * 60 * 1000; // 2 minutes
 
+export const WS_CLOSE_CODE_UNPAIRED = 4410;
+
 export const WINDOWS_RESERVED_NAMES = [
   'CON', 'PRN', 'AUX', 'NUL',
   'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9',

@@ -59,6 +59,7 @@ export const PerangkatPage: React.FC<Props> = ({
   };
 
   const isLinux = troubleshooting?.os === 'linux';
+  const hasPairedDevice = devices.length > 0;
 
   return (
     <div className="flex flex-col h-full bg-chat-bg p-6 overflow-y-auto space-y-8">
@@ -71,13 +72,15 @@ export const PerangkatPage: React.FC<Props> = ({
           </p>
         </div>
 
-        <button
-          onClick={onOpenPairModal}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-accent hover:bg-accent-hover active:bg-accent-pressed text-on-accent shadow-sm transition-all self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Pasangkan Perangkat Baru</span>
-        </button>
+        {!hasPairedDevice && (
+          <button
+            onClick={onOpenPairModal}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-accent hover:bg-accent-hover active:bg-accent-pressed text-on-accent shadow-sm transition-all self-start sm:self-auto"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Pasangkan Perangkat Baru</span>
+          </button>
+        )}
       </div>
 
       {/* Network & TLS Server Info Card */}
@@ -150,10 +153,15 @@ export const PerangkatPage: React.FC<Props> = ({
 
       {/* Trusted Devices Section */}
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <h3 className="text-base font-bold text-text">
-            Daftar Perangkat Tepercaya ({devices.length})
+            Perangkat Terpasang ({devices.length}/1)
           </h3>
+          {hasPairedDevice && (
+            <span className="text-xs text-text-muted">
+              Mode 1 perangkat aktif. Memutuskan koneksi akan menghapus pasangan &amp; riwayat di kedua perangkat.
+            </span>
+          )}
         </div>
 
         {devices.length === 0 ? (

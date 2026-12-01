@@ -346,6 +346,14 @@ export function setupIslandIpc(getMainWindow: () => BrowserWindow | null) {
         return true;
 
       case 'openPairModal':
+        if (db.getDevices().length > 0) {
+          if (mainWin) {
+            if (mainWin.isMinimized()) mainWin.restore();
+            mainWin.show();
+            mainWin.focus();
+          }
+          return false;
+        }
         if (mainWin) {
           if (mainWin.isMinimized()) mainWin.restore();
           mainWin.show();
@@ -477,6 +485,11 @@ export function handleServerActivity(event: string, data: any, getMainWindow: ()
     if (gnomeIslandBridge.hasConnectedClients()) {
       if (event === 'event:device-status') {
         gnomeIslandBridge.broadcastDevices(data);
+        return;
+      }
+
+      if (event === 'event:transfers-cleared') {
+        gnomeIslandBridge.broadcastTransfers(null);
         return;
       }
 
@@ -676,6 +689,9 @@ export function handleServerActivity(event: string, data: any, getMainWindow: ()
     islandWindow.webContents.send('island:activity', activity);
   } else if (event === 'event:device-status') {
     islandWindow.webContents.send('devices:update', data);
+  } else if (event === 'event:transfers-cleared') {
+    islandWindow.webContents.send('event:transfers-cleared', data);
+    islandWindow.webContents.send('transfers:cleared', data);
   }
 }
 

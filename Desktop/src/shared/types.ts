@@ -117,6 +117,16 @@ export interface PongMessage {
   type: 'pong';
 }
 
+export interface DeviceUnpairMessage {
+  type: 'device.unpair';
+  reason?: string;
+}
+
+export interface AuthRevokedMessage {
+  type: 'auth.revoked';
+  reason?: string;
+}
+
 export type ProtocolMessage =
   | PairRequestMessage
   | PairResponseMessage
@@ -124,6 +134,7 @@ export type ProtocolMessage =
   | AuthChallengeMessage
   | AuthResponseMessage
   | AuthOkMessage
+  | AuthRevokedMessage
   | TextSendMessage
   | TextAckMessage
   | FileOfferMessage
@@ -132,6 +143,7 @@ export type ProtocolMessage =
   | FileProgressMessage
   | FileDoneMessage
   | TransferCancelMessage
+  | DeviceUnpairMessage
   | PingMessage
   | PongMessage;
 

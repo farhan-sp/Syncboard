@@ -86,4 +86,10 @@ contextBridge.exposeInMainWorld('syncboard', {
     ipcRenderer.on('settings:update', subscription);
     return () => ipcRenderer.removeListener('settings:update', subscription);
   },
+
+  onTransfersCleared: (callback) => {
+    const subscription = (_event, data) => callback(data);
+    ipcRenderer.on('event:transfers-cleared', subscription);
+    return () => ipcRenderer.removeListener('event:transfers-cleared', subscription);
+  },
 });

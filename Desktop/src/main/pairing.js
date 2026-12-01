@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const QRCode = require('qrcode');
 const { getHostIpList } = require('./network');
-const { getSetting } = require('./db');
+const { getSetting, getDevices } = require('./db');
 const { getOrCreateCertificate } = require('./cert');
 
 class PairingManager {
@@ -14,6 +14,10 @@ class PairingManager {
     return crypto.randomBytes(32).toString('base64url');
   }
 
+  invalidateAllTokens() {
+    this.activeTokens.clear();
+  }
+
   deriveVerificationCode(pairToken, desktopDeviceId, phoneDeviceId) {
     const raw = `${pairToken}${desktopDeviceId}${phoneDeviceId}`;
     const hash = crypto.createHash('sha256').update(raw, 'utf8').digest();
@@ -23,6 +27,13 @@ class PairingManager {
   }
 
   async createPairingSession() {
+    if (getDevices().length > 0) {
+      this.invalidateAllTokens();
+      throw new Error(
+        'Sudah ada perangkat yang terhubung. Putuskan perangkat terlebih dahulu sebelum memasangkan perangkat baru.'
+      );
+    }
+
     // Clean up expired tokens
     const now = Date.now();
     for (const [tok, data] of this.activeTokens.entries()) {

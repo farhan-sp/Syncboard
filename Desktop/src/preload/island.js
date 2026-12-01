@@ -24,6 +24,8 @@ const islandApi = {
       'event:transfer-progress',
       'event:file-offer',
       'event:pair-request',
+      'event:transfers-cleared',
+      'transfers:cleared',
     ];
     if (validChannels.includes(channel)) {
       const sub = (_event, ...args) => callback(...args);
@@ -66,6 +68,8 @@ const islandApi = {
       'getDevices',
       'getTransfers',
       'getNetworkInfo',
+      'disconnectDevice',
+      'removeDevice',
     ];
     if (validActions.includes(name)) {
       return ipcRenderer.invoke('island:action', { name, payload });
@@ -108,6 +112,20 @@ const islandApi = {
   selectDownloadDir: () => ipcRenderer.invoke('island:action', { name: 'selectDownloadDir' }),
   openMainWindow: () => ipcRenderer.invoke('island:action', { name: 'openMainWindow' }),
   openPairModal: () => ipcRenderer.invoke('island:action', { name: 'openPairModal' }),
+  disconnectDevice: (id) =>
+    ipcRenderer.invoke('island:action', { name: 'disconnectDevice', payload: { id } }),
+  removeDevice: (id) =>
+    ipcRenderer.invoke('island:action', { name: 'removeDevice', payload: { id } }),
+
+  onTransfersCleared: (cb) => {
+    const sub = (_e, d) => cb(d);
+    ipcRenderer.on('transfers:cleared', sub);
+    ipcRenderer.on('event:transfers-cleared', sub);
+    return () => {
+      ipcRenderer.removeListener('transfers:cleared', sub);
+      ipcRenderer.removeListener('event:transfers-cleared', sub);
+    };
+  },
 
   onSettingsUpdate: (cb) => {
     const sub = (_e, d) => cb(d);

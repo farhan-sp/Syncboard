@@ -126,6 +126,12 @@ const api = {
     ipcRenderer.on('settings:update', subscription);
     return () => ipcRenderer.removeListener('settings:update', subscription);
   },
+
+  onTransfersCleared: (callback: (data?: any) => void) => {
+    const subscription = (_event: any, data: any) => callback(data);
+    ipcRenderer.on('event:transfers-cleared', subscription);
+    return () => ipcRenderer.removeListener('event:transfers-cleared', subscription);
+  },
 };
 
 contextBridge.exposeInMainWorld('syncboard', api);

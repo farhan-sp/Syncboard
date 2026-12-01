@@ -1364,22 +1364,24 @@ export default class SyncBoardIslandExtension extends Extension {
 
     const topRow = new St.BoxLayout({ x_expand: true, y_align: Clutter.ActorAlign.CENTER });
     topRow.add_child(new St.Label({
-      text: `Perangkat Terpasang (${this._devices.length})`,
+      text: `Perangkat Terpasang (${this._devices.length}/1)`,
       style_class: 'sb-label-secondary',
       x_expand: true,
       y_align: Clutter.ActorAlign.CENTER,
     }));
 
-    const pairBtn = new St.Button({
-      label: '+ Pasang Baru',
-      style_class: 'sb-btn-accent',
-      y_align: Clutter.ActorAlign.CENTER,
-    });
-    pairBtn.connect('clicked', () => {
-      this._collapse();
-      this._sendAction({ action: 'openPairModal' });
-    });
-    topRow.add_child(pairBtn);
+    if (this._devices.length === 0) {
+      const pairBtn = new St.Button({
+        label: '+ Pasang Baru',
+        style_class: 'sb-btn-accent',
+        y_align: Clutter.ActorAlign.CENTER,
+      });
+      pairBtn.connect('clicked', () => {
+        this._collapse();
+        this._sendAction({ action: 'openPairModal' });
+      });
+      topRow.add_child(pairBtn);
+    }
     col.add_child(topRow);
 
     if (this._devices.length === 0) {
@@ -1446,27 +1448,15 @@ export default class SyncBoardIslandExtension extends Extension {
         row.add_child(tile);
         row.add_child(info);
 
-        if (isOnline) {
-          const discBtn = new St.Button({
-            label: 'Putuskan',
-            style_class: 'sb-btn-danger',
-            y_align: Clutter.ActorAlign.CENTER,
-          });
-          discBtn.connect('clicked', () => {
-            this._sendAction({ action: 'disconnectDevice', id: dev.id });
-          });
-          row.add_child(discBtn);
-        }
-
-        const rmBtn = new St.Button({
-          style_class: 'sb-icon-btn',
+        const discBtn = new St.Button({
+          label: 'Putuskan',
+          style_class: 'sb-btn-danger',
           y_align: Clutter.ActorAlign.CENTER,
         });
-        rmBtn.set_child(new St.Icon({ icon_name: 'user-trash-symbolic', icon_size: 14 }));
-        rmBtn.connect('clicked', () => {
-          this._sendAction({ action: 'removeDevice', id: dev.id });
+        discBtn.connect('clicked', () => {
+          this._sendAction({ action: 'disconnectDevice', id: dev.id });
         });
-        row.add_child(rmBtn);
+        row.add_child(discBtn);
 
         listBox.add_child(row);
       }

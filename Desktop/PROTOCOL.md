@@ -75,11 +75,12 @@ $$\text{hash} = \text{SHA-256}(\text{pairToken} + \text{desktopDeviceId} + \text
 - Jika pengguna menekan "Izinkan":
   - Desktop menyimpan perangkat ke database `devices` (tanpa rahasia mentah).
   - `clientSecret` disimpan **hanya** di OS Secure Storage (`safeStorage` di Desktop, `Android Keystore / EncryptedSharedPreferences` di Android).
+  - **Kebijakan 1-ke-1 (Single Device)**: Setiap sisi hanya dapat terpasang/terhubung ke **1 perangkat** dalam satu waktu. Begitu 1 perangkat terpasang atau terhubung, seluruh token QR sebelumnya langsung diinvalidasi, pembuatan sesi QR baru diblokir, dan tampilan/akses QR disembunyikan di kedua sisi sampai perangkat diputuskan.
   - Desktop membalas:
     ```json
     { "type": "pair.response", "ok": true }
     ```
-- Jika ditolak:
+- Jika ditolak atau sudah ada perangkat lain yang terhubung:
   ```json
   { "type": "pair.response", "ok": false, "reason": "Ditolak pengguna" }
   ```
@@ -96,7 +97,7 @@ Ketika ponsel tersambung kembali setelah terputus:
      "nonce": "hex_random_16_bytes"
    }
    ```
-2. Desktop memeriksa apakah `deviceId` terdaftar dan tidak dicabut (*revoked*). Jika tidak dikenal, desktop menutup koneksi.
+2. Desktop memeriksa apakah `deviceId` terdaftar dan tidak dicabut (*revoked*). Jika tidak dikenal atau sudah diputuskan, desktop mengirim `{ "type": "auth.revoked", "reason": "..." }` lalu menutup koneksi dengan kode `4401`.
 3. Desktop menghasilkan `challenge` (nilai acak 32-byte hex) dan mengirim:
    ```json
    {
@@ -122,7 +123,12 @@ Ketika ponsel tersambung kembali setelah terputus:
      "deviceName": "DESKTOP-ARTHUR"
    }
    ```
-7. Pengguna dapat memilih aksi **"Putuskan"** (memutus koneksi sementara) atau **"Hapus Pasangan"** (mencabut kepercayaan & menghapus secret dari OS secure storage).
+7. **Pemutusan Eksplisit Dua Arah ("Putuskan")**:
+   - Putus jaringan sementara (Wi-Fi mati sesaat) **tidak** menghapus pasangan maupun riwayat, dan ponsel akan melakukan reconnect otomatis.
+   - Ketika pengguna secara eksplisit menekan **"Putuskan"** di salah satu perangkat:
+     - Pengirim mengirim `{ "type": "device.unpair", "reason": "..." }` dan menutup WebSocket dengan kode `4410`.
+     - **Kedua perangkat** langsung memutuskan koneksi, mencabut pasangan & `clientSecret` dari OS Secure Storage, dan **menghapus seluruh catatan riwayat transfer** di basis data masing-masing (berkas yang sudah tersimpan di disk tetap dipertahankan).
+     - Jika salah satu perangkat sedang offline saat diputuskan, perangkat yang offline akan menerima `auth.revoked` (kode `4401`) saat mencoba reconnect berikutnya dan langsung menjalankan penghapusan pasangan & riwayat yang sama.
 
 ---
 

@@ -180,7 +180,7 @@ export class GnomeIslandBridge {
     const activeDeviceIds = new Set<string>();
     if (syncBoardServer && syncBoardServer.clients && typeof syncBoardServer.clients.values === 'function') {
       for (const client of syncBoardServer.clients.values()) {
-        if (client && client.deviceId) {
+        if (client && client.isAuthenticated !== false && client.deviceId) {
           activeDeviceIds.add(client.deviceId);
         }
       }
@@ -412,6 +412,9 @@ export class GnomeIslandBridge {
           break;
 
         case 'openPairModal':
+          if ((db.getDevices() || []).length > 0) {
+            throw new Error('Sudah ada perangkat terhubung');
+          }
           if (mainWin && !mainWin.isDestroyed()) {
             if (mainWin.isMinimized()) mainWin.restore();
             mainWin.show();

@@ -157,9 +157,15 @@ export function useTransfers(apiOverride?: any) {
       );
     });
 
+    // Listen for full transfers wipe (on bi-directional unpair)
+    const unsubCleared = api.onTransfersCleared?.(() => {
+      setTransfers([]);
+    });
+
     return () => {
       if (typeof unsubTransfer === 'function') unsubTransfer();
       if (typeof unsubProgress === 'function') unsubProgress();
+      if (typeof unsubCleared === 'function') unsubCleared();
     };
   }, [getApi, loadTransfers]);
 

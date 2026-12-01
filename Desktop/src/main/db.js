@@ -231,6 +231,11 @@ function clearAllTransfers() {
   return result.changes > 0;
 }
 
+function clearAllDevices() {
+  const result = db.prepare('DELETE FROM devices').run();
+  return result.changes > 0;
+}
+
 function pinTransfer(id, pinned = 1) {
   db.prepare('UPDATE transfers SET pinned = ? WHERE id = ?').run(pinned ? 1 : 0, id);
   return getTransfer(id);
@@ -259,6 +264,7 @@ module.exports = {
   getDevice,
   upsertDevice,
   removeDevice,
+  clearAllDevices,
   updateDeviceLastSeen,
   getTransfers,
   getTransfer,

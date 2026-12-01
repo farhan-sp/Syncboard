@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { DeviceModel } from '@shared/types';
-import { Smartphone, Edit3, Unplug, Trash2, Check, X } from 'lucide-react';
+import { Smartphone, Edit3, Unplug, Check, X } from 'lucide-react';
 
 interface Props {
   device: DeviceModel;
   onRename: (id: string, newName: string) => void;
   onDisconnect: (id: string) => void;
-  onRemove: (id: string) => void;
+  onRemove?: (id: string) => void;
 }
 
 export const DeviceCard: React.FC<Props> = ({
@@ -118,22 +118,12 @@ export const DeviceCard: React.FC<Props> = ({
       </div>
 
       <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-        {isConnected && (
-          <button
-            onClick={() => onDisconnect(device.id)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-danger-bg hover:opacity-90 active:opacity-80 text-danger-text border border-danger-border transition-colors"
-          >
-            <Unplug className="w-3.5 h-3.5" />
-            <span>Putuskan</span>
-          </button>
-        )}
-
         <button
-          onClick={() => onRemove(device.id)}
+          onClick={() => onDisconnect(device.id)}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-danger-bg hover:opacity-90 active:opacity-80 text-danger-text border border-danger-border transition-colors"
         >
-          <Trash2 className="w-3.5 h-3.5" />
-          <span>Hapus Pasangan</span>
+          <Unplug className="w-3.5 h-3.5" />
+          <span>Putuskan</span>
         </button>
       </div>
     </div>

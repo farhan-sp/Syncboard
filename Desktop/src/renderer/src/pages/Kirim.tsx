@@ -143,22 +143,24 @@ export const KirimPage: React.FC<Props> = ({
                 ))
               )}
 
-              <div className="mt-1 pt-1 border-t border-divider">
-                <button
-                  onClick={() => {
-                    setIsDeviceDropdownOpen(false);
-                    onOpenPairModal();
-                  }}
-                  className="w-full px-3 py-2 text-xs font-semibold text-accent hover:bg-control-hover rounded-xl text-left transition-colors"
-                >
-                  + Pasangkan Perangkat Baru
-                </button>
-              </div>
+              {devices.length === 0 && (
+                <div className="mt-1 pt-1 border-t border-divider">
+                  <button
+                    onClick={() => {
+                      setIsDeviceDropdownOpen(false);
+                      onOpenPairModal();
+                    }}
+                    className="w-full px-3 py-2 text-xs font-semibold text-accent hover:bg-control-hover rounded-xl text-left transition-colors"
+                  >
+                    + Pasangkan Perangkat Baru
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
 
-        {!isConnected && (
+        {!isConnected && devices.length === 0 && (
           <button
             onClick={onOpenPairModal}
             className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-control hover:bg-control-hover active:bg-control-pressed text-accent border border-control-border transition-colors"

@@ -209,7 +209,17 @@ function createNdjsonClient(socketPath) {
   assert(calls.cancelled[0] === 'tr-99', 'cancelTransfer forwarded');
   assert(calls.disconnected[0] === 'dev-1', 'disconnectDevice forwarded');
   assert(calls.removed[0] === 'dev-1', 'removeDevice forwarded');
-  assert(calls.windowShown === 1 && calls.pairModalEvents === 1, 'openPairModal shows mainWindow and emits event');
+  assert(calls.windowShown === 0 && calls.pairModalEvents === 0, 'openPairModal blocked when device already paired');
+
+  const pairErrMsg = await client.nextMessage((m) => m.type === 'action.error' && m.action === 'openPairModal');
+  assert(Boolean(pairErrMsg.error), 'openPairModal returns action.error when device already paired');
+
+  // When no device is paired, openPairModal shows mainWindow and emits event:open-pairing-modal
+  mockDb.getDevices = () => [];
+  mockServer.clients.clear();
+  client.send({ action: 'openPairModal' });
+  await new Promise((r) => setTimeout(r, 60));
+  assert(calls.windowShown === 1 && calls.pairModalEvents === 1, 'openPairModal shows mainWindow and emits event when unpaired');
 
   // Inbound saveSetting theme
   client.send({ action: 'saveSetting', key: 'theme', value: 'light' });

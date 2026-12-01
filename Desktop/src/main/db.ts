@@ -146,6 +146,11 @@ export function removeDevice(id: string): boolean {
   return res.changes > 0;
 }
 
+export function clearAllDevices(): boolean {
+  const res = dbInstance.prepare('DELETE FROM devices').run();
+  return res.changes > 0;
+}
+
 export function updateDeviceLastSeen(id: string): void {
   dbInstance.prepare('UPDATE devices SET lastSeenAt = ? WHERE id = ?').run(Date.now(), id);
 }

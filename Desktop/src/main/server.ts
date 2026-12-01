@@ -6,12 +6,13 @@ import { getOrCreateCertificate } from './cert';
 import { pairingManager } from './pairing';
 import { secretManager } from './secrets';
 import { transferManager } from './transfers';
-import { PING_INTERVAL_MS, PING_TIMEOUT_MS, DEFAULT_PORT } from '../shared/constants';
+import { PING_INTERVAL_MS, PING_TIMEOUT_MS, DEFAULT_PORT, WS_CLOSE_CODE_UNPAIRED } from '../shared/constants';
 import {
   ProtocolMessage,
   PairRequestMessage,
   AuthHelloMessage,
   AuthResponseMessage,
+  DeviceUnpairMessage,
   PendingPairRequest,
 } from '../shared/types';
 
@@ -19,9 +20,14 @@ interface AuthenticatedClient {
   ws: WebSocket;
   deviceId?: string;
   deviceName?: string;
+  isAuthenticated: boolean;
+  pendingDeviceId?: string;
+  pendingDeviceName?: string;
   isAlive: boolean;
   authNonce?: string;
   authChallenge?: string;
+  isUnpairing?: boolean;
+  isReplacing?: boolean;
 }
 
 export class SyncBoardServer {
@@ -132,6 +138,7 @@ export class SyncBoardServer {
     const clientState: AuthenticatedClient = {
       ws,
       isAlive: true,
+      isAuthenticated: false,
     };
     this.clients.set(ws, clientState);
 
@@ -154,8 +161,27 @@ export class SyncBoardServer {
 
     ws.on('close', (code, reason) => {
       console.log(`[SyncBoard Server] Connection closed (${code}): ${reason.toString()}`);
+      this.clients.delete(ws);
+
+      if (clientState.isReplacing || clientState.isUnpairing) {
+        return;
+      }
+
+      if (
+        code === WS_CLOSE_CODE_UNPAIRED &&
+        clientState.isAuthenticated &&
+        clientState.deviceId
+      ) {
+        const reasonStr = reason ? reason.toString() : '';
+        this.disconnectAndUnpair(clientState.deviceId, {
+          notifyPeer: false,
+          reason: reasonStr || 'Diputuskan oleh ponsel',
+        });
+        return;
+      }
+
       transferManager.cleanupForClient(ws, clientState.deviceId);
-      if (clientState.deviceId) {
+      if (clientState.isAuthenticated && clientState.deviceId) {
         db.updateDeviceLastSeen(clientState.deviceId);
         const dev = db.getDevice(clientState.deviceId);
         if (dev) {
@@ -163,12 +189,23 @@ export class SyncBoardServer {
         }
         this.broadcastDeviceStatus();
       }
-      this.clients.delete(ws);
     });
 
     ws.on('error', (err) => {
       console.warn('[SyncBoard Server] Client socket error:', err.message);
     });
+  }
+
+  private hasPairedOrConnectedDevice(): boolean {
+    return db.getDevices().length > 0 || this.getConnectedDeviceCount() > 0;
+  }
+
+  private requireAuthenticated(client: AuthenticatedClient): boolean {
+    if (!client.isAuthenticated || !client.deviceId) {
+      client.ws.close(4401, 'Unauthorized');
+      return false;
+    }
+    return true;
   }
 
   private handleTextMessage(client: AuthenticatedClient, msg: ProtocolMessage) {
@@ -195,39 +232,51 @@ export class SyncBoardServer {
         break;
 
       case 'text.send':
+        if (!this.requireAuthenticated(client)) return;
         this.handleIncomingTextSend(client, msg);
         break;
 
       case 'text.ack':
+        if (!this.requireAuthenticated(client)) return;
         this.handleIncomingTextAck(client, msg);
         break;
 
       case 'file.offer':
-        if (client.deviceId) {
-          transferManager.handleIncomingOffer(client.ws, client.deviceId, msg as any);
-        } else {
-          client.ws.close(4401, 'Unauthorized');
-        }
+        if (!this.requireAuthenticated(client)) return;
+        transferManager.handleIncomingOffer(client.ws, client.deviceId!, msg as any);
         break;
 
       case 'file.accept':
+        if (!this.requireAuthenticated(client)) return;
         transferManager.handleFileAccept(client.ws, msg as any);
         break;
 
       case 'file.reject':
+        if (!this.requireAuthenticated(client)) return;
         transferManager.handleFileReject(client.ws, msg as any);
         break;
 
       case 'file.progress':
+        if (!this.requireAuthenticated(client)) return;
         transferManager.handleFileProgress(client.ws, msg as any);
         break;
 
       case 'file.done':
+        if (!this.requireAuthenticated(client)) return;
         transferManager.handleFileDone(client.ws, msg as any);
         break;
 
       case 'transfer.cancel':
+        if (!this.requireAuthenticated(client)) return;
         transferManager.handleRemoteCancel(client.ws, msg as any);
+        break;
+
+      case 'device.unpair':
+        if (!this.requireAuthenticated(client)) return;
+        this.disconnectAndUnpair(client.deviceId, {
+          notifyPeer: false,
+          reason: (msg as DeviceUnpairMessage).reason || 'Diputuskan oleh ponsel',
+        });
         break;
 
       default:
@@ -239,6 +288,17 @@ export class SyncBoardServer {
   // --- Pairing Flow ---
   private async handlePairRequest(client: AuthenticatedClient, msg: PairRequestMessage) {
     const { deviceId, deviceName, pairToken, clientSecret } = msg;
+
+    if (this.hasPairedOrConnectedDevice()) {
+      pairingManager.invalidateAllTokens();
+      this.sendJson(client.ws, {
+        type: 'pair.response',
+        ok: false,
+        reason: 'Perangkat lain sudah terhubung. Kode QR sudah tidak valid.',
+      });
+      client.ws.close(4403, 'Single-device limit reached');
+      return;
+    }
 
     if (!deviceId || !pairToken || !clientSecret) {
       this.sendJson(client.ws, {
@@ -290,6 +350,36 @@ export class SyncBoardServer {
       ws: client.ws,
       resolve: async (accepted: boolean) => {
         if (accepted) {
+          if (this.hasPairedOrConnectedDevice()) {
+            pairingManager.invalidateAllTokens();
+            this.sendJson(client.ws, {
+              type: 'pair.response',
+              ok: false,
+              reason: 'Perangkat lain sudah terhubung. Kode QR sudah tidak valid.',
+            });
+            client.ws.close(4403, 'Single-device limit reached');
+            return;
+          }
+
+          // Invalidate all outstanding QR tokens & reject other pending pair requests
+          pairingManager.invalidateAllTokens();
+          for (const [otherReqId, otherEntry] of this.pendingPairRequests.entries()) {
+            if (otherReqId !== requestId) {
+              this.pendingPairRequests.delete(otherReqId);
+              this.sendJson(otherEntry.ws, {
+                type: 'pair.response',
+                ok: false,
+                reason: 'Perangkat lain sudah terhubung. Kode QR sudah tidak valid.',
+              });
+              try {
+                otherEntry.ws.close(4403, 'Single-device limit reached');
+              } catch {}
+            }
+          }
+
+          // Ensure strict 1-device row in SQLite
+          db.clearAllDevices();
+
           // Save client secret securely in OS Secure Storage
           secretManager.setDeviceSecret(deviceId, clientSecret);
 
@@ -305,7 +395,8 @@ export class SyncBoardServer {
           });
 
           client.deviceId = deviceId;
-          client.deviceName = deviceName;
+          client.deviceName = deviceName || 'Ponsel Android';
+          client.isAuthenticated = true;
 
           this.sendJson(client.ws, {
             type: 'pair.response',
@@ -332,8 +423,8 @@ export class SyncBoardServer {
     const entry = this.pendingPairRequests.get(requestId);
     if (!entry) return false;
 
-    entry.resolve(accept);
     this.pendingPairRequests.delete(requestId);
+    entry.resolve(accept);
     return true;
   }
 
@@ -350,6 +441,10 @@ export class SyncBoardServer {
     const device = db.getDevice(deviceId);
     if (!device || device.status === 'revoked') {
       console.warn(`[SyncBoard Auth] Rejected unknown or revoked device: ${deviceId}`);
+      this.sendJson(client.ws, {
+        type: 'auth.revoked',
+        reason: 'Perangkat tidak dikenal atau telah diputuskan oleh desktop',
+      });
       client.ws.close(4401, 'Perangkat tidak dikenal atau telah dicabut');
       return;
     }
@@ -358,14 +453,18 @@ export class SyncBoardServer {
     const storedSecret = secretManager.getDeviceSecret(deviceId);
     if (!storedSecret) {
       console.warn(`[SyncBoard Auth] No secure secret found for device: ${deviceId}`);
+      this.sendJson(client.ws, {
+        type: 'auth.revoked',
+        reason: 'Kunci rahasia perangkat telah dihapus oleh desktop',
+      });
       client.ws.close(4401, 'Kunci rahasia perangkat tidak ditemukan di penyimpanan aman');
       return;
     }
 
-    // Generate random 32-byte challenge
+    // Generate random 32-byte challenge (do NOT mark authenticated yet!)
     const challenge = crypto.randomBytes(32).toString('hex');
-    client.deviceId = deviceId;
-    client.deviceName = device.name;
+    client.pendingDeviceId = deviceId;
+    client.pendingDeviceName = device.name;
     client.authNonce = nonce;
     client.authChallenge = challenge;
 
@@ -378,14 +477,19 @@ export class SyncBoardServer {
 
   private handleAuthResponse(client: AuthenticatedClient, msg: AuthResponseMessage) {
     const { signature } = msg;
+    const targetDeviceId = client.pendingDeviceId;
 
-    if (!client.deviceId || !client.authNonce || !client.authChallenge) {
+    if (!targetDeviceId || !client.authNonce || !client.authChallenge) {
       client.ws.close(4401, 'Sesi autentikasi tidak valid');
       return;
     }
 
-    const storedSecret = secretManager.getDeviceSecret(client.deviceId);
+    const storedSecret = secretManager.getDeviceSecret(targetDeviceId);
     if (!storedSecret) {
+      this.sendJson(client.ws, {
+        type: 'auth.revoked',
+        reason: 'Kunci rahasia perangkat telah dihapus',
+      });
       client.ws.close(4401, 'Kunci rahasia tidak ditemukan');
       return;
     }
@@ -406,10 +510,32 @@ export class SyncBoardServer {
       crypto.timingSafeEqual(sigBuffer, expectedBuffer);
 
     if (!isValid) {
-      console.warn(`[SyncBoard Auth] Invalid HMAC signature from ${client.deviceId}!`);
+      console.warn(`[SyncBoard Auth] Invalid HMAC signature from ${targetDeviceId}!`);
       client.ws.close(4401, 'Tanda tangan autentikasi HMAC tidak cocok');
       return;
     }
+
+    // Replace any stale authenticated socket for the same deviceId
+    for (const [oldWs, oldClient] of Array.from(this.clients.entries())) {
+      if (oldWs !== client.ws && oldClient.deviceId === targetDeviceId) {
+        oldClient.isReplacing = true;
+        this.clients.delete(oldWs);
+        transferManager.cleanupForClient(oldWs, oldClient.deviceId);
+        try {
+          oldWs.close(1000, 'Digantikan koneksi baru');
+        } catch {}
+      }
+    }
+
+    client.deviceId = targetDeviceId;
+    client.deviceName = client.pendingDeviceName || 'Ponsel Android';
+    client.isAuthenticated = true;
+    client.pendingDeviceId = undefined;
+    client.pendingDeviceName = undefined;
+    client.authNonce = undefined;
+    client.authChallenge = undefined;
+
+    pairingManager.invalidateAllTokens();
 
     // Autentikasi Berhasil!
     console.log(`[SyncBoard Auth] Device "${client.deviceName}" (${client.deviceId}) authenticated successfully!`);
@@ -502,7 +628,7 @@ export class SyncBoardServer {
 
     let targetWs: WebSocket | null = null;
     for (const [ws, client] of this.clients.entries()) {
-      if (client.deviceId === devId) {
+      if (client.isAuthenticated && client.deviceId === devId) {
         targetWs = ws;
         break;
       }
@@ -576,7 +702,7 @@ export class SyncBoardServer {
     let targetClient: AuthenticatedClient | undefined;
     if (targetDeviceId) {
       for (const client of this.clients.values()) {
-        if (client.deviceId === targetDeviceId) {
+        if (client.isAuthenticated && client.deviceId === targetDeviceId) {
           targetClient = client;
           break;
         }
@@ -584,7 +710,7 @@ export class SyncBoardServer {
     } else {
       // Pick first authenticated client
       for (const client of this.clients.values()) {
-        if (client.deviceId) {
+        if (client.isAuthenticated && client.deviceId) {
           targetClient = client;
           break;
         }
@@ -606,7 +732,8 @@ export class SyncBoardServer {
     return transferManager.respondPendingOffer(offerId, accept);
   }
 
-  private handleBinaryMessage(_client: AuthenticatedClient, buffer: Buffer) {
+  private handleBinaryMessage(client: AuthenticatedClient, buffer: Buffer) {
+    if (!this.requireAuthenticated(client)) return;
     transferManager.handleBinaryChunk(buffer);
   }
 
@@ -616,40 +743,111 @@ export class SyncBoardServer {
     }
   }
 
-  // --- Device Management Actions ---
-  disconnectDevice(deviceId: string): boolean {
-    let found = false;
-    for (const [ws, client] of this.clients.entries()) {
-      if (client.deviceId === deviceId) {
-        try {
-          ws.close(1000, 'Diputuskan oleh pengguna desktop');
-        } catch {}
-        found = true;
+  // --- Device Management Actions (1-to-1 Bi-directional Unpair + Full History Wipe) ---
+  disconnectAndUnpair(
+    deviceId?: string,
+    options: { notifyPeer?: boolean; reason?: string } = {}
+  ): boolean {
+    const notifyPeer = options.notifyPeer !== undefined ? options.notifyPeer : true;
+    const reason = options.reason || 'Diputuskan oleh desktop';
+
+    // Reject & clear any pending pair requests and QR tokens
+    pairingManager.invalidateAllTokens();
+    for (const [reqId, entry] of this.pendingPairRequests.entries()) {
+      this.pendingPairRequests.delete(reqId);
+      try {
+        this.sendJson(entry.ws, {
+          type: 'pair.response',
+          ok: false,
+          reason: 'Sesi pemasangan dibatalkan',
+        });
+        entry.ws.close(4403, 'Pairing cancelled');
+      } catch {}
+    }
+
+    // Clear pending text ACKs
+    for (const pending of this.pendingAcks.values()) {
+      clearTimeout(pending.timeout);
+    }
+    this.pendingAcks.clear();
+
+    const targetIds = new Set<string>();
+    for (const d of db.getDevices()) {
+      if (d?.id) targetIds.add(d.id);
+    }
+    if (deviceId) targetIds.add(deviceId);
+
+    let hadActiveClient = false;
+    for (const [ws, client] of Array.from(this.clients.entries())) {
+      const matches = deviceId ? client.deviceId === deviceId : Boolean(client.deviceId);
+      if (matches || (client.isAuthenticated && client.deviceId && targetIds.has(client.deviceId))) {
+        hadActiveClient = true;
+        client.isUnpairing = true;
+        if (client.deviceId) targetIds.add(client.deviceId);
+        transferManager.cleanupForClient(ws, client.deviceId);
+        this.clients.delete(ws);
+
+        if (notifyPeer && ws.readyState === WebSocket.OPEN) {
+          let closed = false;
+          const finishClose = () => {
+            if (closed) return;
+            closed = true;
+            try {
+              if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CLOSING) {
+                ws.close(WS_CLOSE_CODE_UNPAIRED, reason);
+              }
+            } catch {}
+          };
+          try {
+            ws.send(JSON.stringify({ type: 'device.unpair', reason }), () => {
+              finishClose();
+            });
+            setTimeout(finishClose, 150);
+          } catch {
+            finishClose();
+          }
+        } else {
+          try {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.close(WS_CLOSE_CODE_UNPAIRED, reason);
+            }
+          } catch {}
+        }
       }
     }
-    db.updateDeviceLastSeen(deviceId);
-    const dev = db.getDevice(deviceId);
-    if (dev) {
-      db.upsertDevice({ ...dev, status: 'paired' });
+
+    for (const id of targetIds) {
+      secretManager.removeDeviceSecret(id);
     }
+
+    const hadDbDevice = db.clearAllDevices();
+    db.clearAllTransfers();
+
     this.broadcastDeviceStatus();
-    return found;
+    this.emit('event:transfers-cleared', { reason });
+    return hadActiveClient || hadDbDevice;
+  }
+
+  disconnectDevice(deviceId: string): boolean {
+    return this.disconnectAndUnpair(deviceId, {
+      notifyPeer: true,
+      reason: 'Diputuskan oleh pengguna desktop',
+    });
   }
 
   removeDevice(deviceId: string): boolean {
-    this.disconnectDevice(deviceId);
-    secretManager.removeDeviceSecret(deviceId);
-    const deleted = db.removeDevice(deviceId);
-    this.broadcastDeviceStatus();
-    return deleted;
+    return this.disconnectAndUnpair(deviceId, {
+      notifyPeer: true,
+      reason: 'Pasangan dihapus oleh pengguna desktop',
+    });
   }
 
   broadcastDeviceStatus() {
     const devices = db.getDevices();
-    // Update connected status based on active clients
+    // Update connected status based on active authenticated clients
     const activeDeviceIds = new Set<string>();
     for (const client of this.clients.values()) {
-      if (client.deviceId) activeDeviceIds.add(client.deviceId);
+      if (client.isAuthenticated && client.deviceId) activeDeviceIds.add(client.deviceId);
     }
 
     const updated = devices.map((d) => ({
@@ -683,7 +881,7 @@ export class SyncBoardServer {
   getConnectedDeviceCount(): number {
     let count = 0;
     for (const client of this.clients.values()) {
-      if (client.deviceId) count++;
+      if (client.isAuthenticated && client.deviceId) count++;
     }
     return count;
   }
